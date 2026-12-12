@@ -12,7 +12,7 @@ Defaults taken in this draft (each is listed again under Open questions):
 
 - **Target:** tokencraft owns the whole stack from the command line to the executable: its own Core machine, code generator, assembler and linker, all shipped as stateless open-source command-line tools, producing x86-64 (Linux) and AArch64 (macOS and Linux) binaries with no LLVM or system toolchain.
 - **Syntax:** S-expressions where every list starts with a keyword and every user name carries a sigil (`%` value, `@` global, `^` block, `#` type, `!` effect, `.` field).
-- **Block closure:** a basic block sees only the values passed to it, so each block reads on its own.
+- **Block closure (settled):** a basic block sees only the values passed to it, so each block reads on its own.
 - **No undefined behaviour** outside functions that declare the `!raw` effect; everything else is defined or traps deterministically.
 - **Effects in signatures:** `!trap`, `!raw`, `!alloc`, `!io`, checked syntactically.
 - **Naming:** every keyword and name is lowercase snake\_case (`div_s`, `parse_u64`). Dots appear only between module segments in `@` names (`@std.io.print`) and as the field sigil. Source files end in `.tc` and the command is `tokencraft`.
@@ -333,11 +333,11 @@ Scope, kept as small as the goal allows:
 
 Done when one commit produces both binaries, both run natively with the interpreter's output, and the page shows them.
 
-The milestone needs four of the open questions settled first: block closure (5), keyword spelling (6), signedness (9) and the compiler's own language (12). The others can wait until after it.
+The milestone needs three more open questions settled first: keyword spelling (6), signedness (9) and the compiler's own language (12). Block closure (5) is settled: on. The others can wait until after the milestone.
 
 ## Worked examples
 
-Both modules below, and a sample patch, are accepted by a reference recognizer (about 280 lines of Python) that implements the lexical and syntactic grammar above. It also confirms two of the stateless claims on these files: lexing line by line gives exactly the same tokens as lexing the whole file, and every instruction line and every block parses on its own. It rejects nested operands inside Core, a space inside a head token, a dotted keyword such as `div.s`, a double underscore in a name, a single `;`, a comment after code and any non-ASCII byte, as the grammar requires. The recognizer is `reference/tokencraft.py` in this repository and the example files are in `examples/`.
+Both modules below, and a sample patch, are accepted by a reference recognizer (about 280 lines of Python) that implements the lexical and syntactic grammar above. It also confirms two of the stateless claims on these files: lexing line by line gives exactly the same tokens as lexing the whole file, and every instruction line and every block parses on its own. It rejects nested operands inside Core, a space inside a head token, a dotted keyword such as `div.s`, a double underscore in a name, a single `;`, a comment after code and any non-ASCII byte, as the grammar requires. The recognizer is `reference/tokencraft.py` in github.com/team-mirae/tokencraft, and the example files are in its `examples/` folder.
 
 ### Core: addition, a raw loop, checked division
 
@@ -508,7 +508,7 @@ edit  = "(put" item ")"                  (* insert, or replace the item of that 
 
 ## Open questions
 
-Settled so far: the name (tokencraft, files `.tc`), lowercase snake\_case everywhere, whole-line `;;` comments, that nothing has to be human-readable, that tokencraft owns the full stack down to the binary with no IDE, that every tool is a stateless open-source command-line program, the MIT License with copyright held by Mirae Research (미래 리서치), and the first milestone above. What is left, ranked by how much of the language each one decides, with the default this draft recommends:
+Settled so far: the name (tokencraft, files `.tc`), lowercase snake\_case everywhere, whole-line `;;` comments, that nothing has to be human-readable, that tokencraft owns the full stack down to the binary with no IDE, that every tool is a stateless open-source command-line program, the MIT License with copyright held by Mirae Research (미래 리서치), the first milestone above, and block closure (question 5: strict scope, a block sees only its `in` values). What is left, ranked by how much of the language each one decides, with the default this draft recommends:
 
 | # | Question | Recommended default | Main alternative |
 | --- | --- | --- | --- |
@@ -516,7 +516,7 @@ Settled so far: the name (tokencraft, files `.tc`), lowercase snake\_case everyw
 | 2 | Indirect calls and closures | Add typed function references (`fnref`, `calli`) in v0, with no closures; captured state is passed as an explicit argument | Leave them out of v0, which rules out callbacks and dispatch tables |
 | 3 | Generics | None in v0; monomorphised type parameters in v1 | Type parameters from the start |
 | 4 | Contracts | Checked at run time in every build | Static proof with an SMT solver, falling back to run time |
-| 5 | Block closure (S7) in Core | On: blocks see only their `in` values | Normal SSA dominance, fewer parameters but non-local reads |
+| 5 | Block closure (S7) in Core | **Settled on 12 December 2026: on.** Strict scope: blocks see only their `in` values | Rejected: normal SSA dominance, fewer parameters but non-local reads |
 | 6 | Keyword spelling | Short English mnemonics that are one token in common tokenizers (`add`, `br`, `cbr`, `ptradd`), chosen by measuring token counts | Full words (`branch`, `branch_if`), which cost more tokens but may be generated more reliably |
 | 7 | Indentation in canonical text | Keep two spaces per level: it costs tokens but lets a model track nesting without counting brackets | Drop it, since layout is the one part of the text that mainly serves human eyes |
 | 8 | Canonical form: required or produced? | The compiler accepts any spacing and prints the canonical text back; CI rejects non-canonical files; hashes always use canonical text | Reject any non-canonical input outright |
@@ -527,4 +527,4 @@ Settled so far: the name (tokencraft, files `.tc`), lowercase snake\_case everyw
 | 13 | Third target | None | WebAssembly for sandboxed execution |
 | 14 | `(doc ...)` beside comments | Keep both: `;;` for notes, `(doc ...)` for documentation that tools read and export | Treat the `;;` lines directly above an item as its documentation and drop `(doc ...)` |
 
-Next steps: settle the four questions the first milestone needs (5, 6, 9 and 12), then build the milestone in the order above, starting with the reference interpreter for Core so the `example` items can run before any backend exists. Measuring token cost and first-try correctness against C and Rust on a small LLM-written benchmark comes after the milestone.
+Next steps: settle the three questions the first milestone still needs (6, 9 and 12), then build the milestone in the order above, starting with the reference interpreter for Core so the `example` items can run before any backend exists. Measuring token cost and first-try correctness against C and Rust on a small LLM-written benchmark comes after the milestone.
