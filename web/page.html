@@ -51,6 +51,12 @@ pre .k { font-weight: 700; }
 pre .a { color: var(--muted); }
 pre .h { color: var(--muted); }
 pre .l { font-weight: 700; color: var(--accent); }
+/* tokencraft source, classified by utils/highlight: one accent, the rest in weight and grey */
+pre .tc-c { color: var(--muted); font-style: italic; }
+pre .tc-p, pre .tc-s { color: var(--muted); }
+pre .tc-k, pre .tc-def { font-weight: 700; }
+pre .tc-kc, pre .tc-lb, pre .tc-e { color: var(--accent); }
+pre .tc-x { background: var(--accent-soft); }
 .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
 .pane h3 { font-size: 15px; margin: 0 0 8px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .pane h3 span { font-weight: 400; color: var(--muted); font-size: 13px; }
@@ -127,7 +133,7 @@ footer { color: var(--muted); font-size: 14px; padding-top: 28px; padding-bottom
   </div>
 </main>
 <footer>
-  tokencraft is open source under the <a href="https://github.com/team-mirae/tokencraft/blob/main/LICENSE">MIT License</a>. &copy; 2026 Mirae Research (미래 리서치).
+  tokencraft is open source under the <a href="https://github.com/team-mirae/tokencraft/blob/main/LICENSE">MIT License</a>. &copy; 2026 Mirae Research.
 </footer>
 </body>
 </html>

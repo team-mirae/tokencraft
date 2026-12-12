@@ -75,4 +75,7 @@ rm -rf "$tmp"
 # 8. the lexer is line-local: lexing the file whole or line by line is the same (S2) and the reference recognizer agrees
 python3 reference/tokencraft.py examples/*.tc tests/*.tc tests/run/*.tc tests/build/*.tc tests/link/*.tc tests/link/reject/*.tc tests/report/*.tc std/*.tc > /dev/null || { say "FAIL reference recognizer"; fail=1; }
 
+# 9. the syntax highlighting grammar: its keywords are the toolchain's, and it recognises every token here
+if out=$(python3 utils/highlight/test.py); then say "ok   $out"; else say "FAIL highlight"; say "$out"; fail=1; fi
+
 exit $fail

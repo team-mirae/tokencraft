@@ -1,0 +1,40 @@
+{
+  "comments": {
+    "lineComment": ";;"
+  },
+  "brackets": [
+    [
+      "(",
+      ")"
+    ]
+  ],
+  "autoClosingPairs": [
+    {
+      "open": "(",
+      "close": ")"
+    },
+    {
+      "open": "\"",
+      "close": "\"",
+      "notIn": [
+        "string",
+        "comment"
+      ]
+    }
+  ],
+  "surroundingPairs": [
+    [
+      "(",
+      ")"
+    ],
+    [
+      "\"",
+      "\""
+    ]
+  ],
+  "wordPattern": "[%@^#!.]?[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)*|-?[0-9][0-9.e-]*",
+  "indentationRules": {
+    "increaseIndentPattern": "^\\s*\\((?:module|fn|block|body|type|struct|enum|if|then|else|loop|for|match|case|patch)\\b.*$",
+    "decreaseIndentPattern": "^\\s*\\)\\s*$"
+  }
+}

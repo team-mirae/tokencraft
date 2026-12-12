@@ -1,0 +1,40 @@
+{
+  "name": "tokencraft",
+  "displayName": "tokencraft",
+  "description": "Syntax highlighting for tokencraft source files (.tc)",
+  "version": "0.1.0",
+  "publisher": "mirae-research",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/team-mirae/tokencraft.git",
+    "directory": "utils/highlight"
+  },
+  "engines": {
+    "vscode": "^1.70.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "tokencraft",
+        "aliases": [
+          "tokencraft"
+        ],
+        "extensions": [
+          ".tc"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "tokencraft",
+        "scopeName": "source.tokencraft",
+        "path": "./syntaxes/tokencraft.tmLanguage.json"
+      }
+    ]
+  }
+}

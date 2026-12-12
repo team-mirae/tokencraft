@@ -38,6 +38,7 @@ Where it stands: both backends are built, and every CI run compiles [`examples/m
 | [`reference/tokencraft.py`](reference/tokencraft.py) | A reference recognizer for the lexical and syntactic grammar, in Python 3 with no dependencies. |
 | [`examples/`](examples/) | A Core module, the milestone program (`milestone.tc`, which prints factorials through `@rt.write`), a program that uses the library's three containers (`collections.tc`), a Surface module and a patch, all accepted by the recognizer. |
 | [`web/`](web/) | The product page: a template and `assemble.py`, which CI runs to fill it with the milestone program's source, both listings, both binaries and what each printed on its own machine. |
+| [`utils/highlight/`](utils/highlight/) | Syntax highlighting: one TextMate grammar that VS Code and other editors read, and a small engine that runs it for a terminal or a page. |
 | [`assets/`](assets/) | The tokencraft mark, lockups, wordmarks and app icons (SVG). |
 
 ## Install

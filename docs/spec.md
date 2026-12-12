@@ -479,7 +479,7 @@ A hash map from keys of one size to values of one size, kept in an arena. A map 
 
 ## The full stack
 
-tokencraft owns every layer from the command line to the bytes of the executable: no LLVM, no system assembler and no system linker. There is no IDE, editor kit or language server. Every tool is a subcommand of one `tokencraft` command-line program, and every subcommand is stateless: it reads only the files and standard input it is given, writes only standard output and the files it is told to write, keeps no cache, daemon or config between runs, and gives the same output for the same input. Agents drive it the way they drive any shell tool. The whole project is open source under the MIT License, copyright Mirae Research (미래 리서치), at github.com/team-mirae/tokencraft. That repository's Releases page is the official place to download the toolchain: one archive per host holding the single `tokencraft` binary, built and tested by the release workflow when a version tag is pushed. The last column flags where owning a layer has a real cost.
+tokencraft owns every layer from the command line to the bytes of the executable: no LLVM, no system assembler and no system linker. There is no IDE and no language server. The one thing kept for editors is a syntax highlighting grammar in `utils/highlight/`; it is outside the toolchain, and no command reads it. Every tool is a subcommand of one `tokencraft` command-line program, and every subcommand is stateless: it reads only the files and standard input it is given, writes only standard output and the files it is told to write, keeps no cache, daemon or config between runs, and gives the same output for the same input. Agents drive it the way they drive any shell tool. The whole project is open source under the MIT License, copyright Mirae Research, at github.com/team-mirae/tokencraft. That repository's Releases page is the official place to download the toolchain: one archive per host holding the single `tokencraft` binary, built and tested by the release workflow when a version tag is pushed. The last column flags where owning a layer has a real cost.
 
 | Layer | Command and what it does | Cost worth weighing |
 | --- | --- | --- |
@@ -705,7 +705,7 @@ edit  = "(put" item ")"                  (* insert, or replace the item of that 
 
 ## Decisions
 
-Every question below was settled on 12 December 2026 by taking the recommended default; block closure was chosen on its own as strict scope. The rejected alternative is kept for the record. Settled before that: the name (tokencraft, files `.tc`), lowercase snake\_case everywhere, whole-line `;;` comments, that nothing has to be human-readable, that tokencraft owns the full stack down to the binary with no IDE, that every tool is a stateless open-source command-line program, the MIT License with copyright held by Mirae Research (미래 리서치), and the first milestone above.
+Every question below was settled on 12 December 2026 by taking the recommended default; block closure was chosen on its own as strict scope. The rejected alternative is kept for the record. Settled before that: the name (tokencraft, files `.tc`), lowercase snake\_case everywhere, whole-line `;;` comments, that nothing has to be human-readable, that tokencraft owns the full stack down to the binary with no IDE, that every tool is a stateless open-source command-line program, the MIT License with copyright held by Mirae Research, and the first milestone above.
 
 | # | Question | Decision | Rejected alternative |
 | --- | --- | --- | --- |

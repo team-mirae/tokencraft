@@ -10,21 +10,17 @@ import argparse, hashlib, html, os, re, shutil, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(ROOT, "utils", "highlight"))
+import highlight
 REPO = "https://github.com/team-mirae/tokencraft"
 RUNNER = {"amd64": "ubuntu-24.04", "arm64": "ubuntu-24.04-arm"}
-HEADS = r"\((?:module|fn|block|data|example|const|extern|type)\b"
 
 def read(*parts, mode="r"):
     with open(os.path.join(*parts), mode) as f: return f.read()
 
 def source_html(text):
-    out = []
-    for line in text.rstrip("\n").split("\n"):
-        e = html.escape(line)
-        if line.lstrip().startswith(";;"): e = f'<span class="c">{e}</span>'
-        else: e = re.sub(HEADS, lambda m: f'<span class="k">{m.group(0)}</span>', e, count=1)
-        out.append(e)
-    return "\n".join(out)
+    """The source as the grammar in utils/highlight classifies it, token by token."""
+    return highlight.to_html(text.rstrip("\n"))
 
 def listing_html(text):
     out = []
