@@ -423,6 +423,29 @@ A doubly linked list of elements of one size, kept in an arena. A list is the ad
 - **Nothing checks that a node belongs to the list** it is passed with; that is a `!raw` error like any other.
 - Traps: code 2 for a pop on an empty list; code 4 for an element size that is not positive; code 5 when the arena has no memory.
 
+### `@std.map`
+
+A hash map from keys of one size to values of one size, kept in an arena. A map is the address of its header. A value size of 0 makes it a set.
+
+| Function | Signature | Behaviour |
+| --- | --- | --- |
+| `@std.map.new` | `(params %a ptr %ksize i64 %vsize i64) (rets ptr) (eff !alloc !raw !trap)` | An empty map in arena `a` |
+| `@std.map.len` | `(params %m ptr) (rets i64) (eff !raw)` | The number of keys |
+| `@std.map.put` | `(params %m ptr %key ptr %value ptr) (rets bool) (eff !alloc !raw !trap)` | Sets the key's value to a copy of the value at `value`; true if the key is new |
+| `@std.map.get` | `(params %m ptr %key ptr) (rets ptr) (eff !raw)` | The address of the key's value, or address 0 |
+| `@std.map.has` | `(params %m ptr %key ptr) (rets bool) (eff !raw)` | Whether the map has the key |
+| `@std.map.remove` | `(params %m ptr %key ptr) (rets bool) (eff !raw)` | Removes the key; true if the map had it |
+| `@std.map.next` | `(params %m ptr %i i64) (rets i64) (eff !raw)` | The number of the first entry at or after number `i`, or -1 |
+| `@std.map.key_at`, `value_at` | `(params %m ptr %i i64) (rets ptr) (eff !raw !trap)` | The address of the key or value of entry number `i`; traps with code 2 unless `next` could have returned `i` |
+| `@std.map.hash` | `(params %p ptr %n i64) (rets i64) (eff !raw)` | The hash the map uses, of the `n` bytes at `p` |
+
+- **Keys are compared byte for byte.** Two keys are the same key exactly when their `ksize` bytes are equal, so the floats `0.0` and `-0.0` are two keys, and a record used as a key must have its unused bytes cleared.
+- **The hash is fixed:** 64-bit FNV-1a over the key's bytes, with no seed. Nothing in a map depends on the machine or the run.
+- **A walk is in the order the keys were put.** It starts with `(call @std.map.next %m 0)` and goes on with one more than the last number until the result is -1. Replacing a key's value keeps its place; a key put again after being removed goes to the end.
+- **A `put` of a new key may move the entries.** Addresses from `get`, `key_at` and `value_at`, and entry numbers from `next`, are dead after it. Replacing the value of a key the map already has moves nothing.
+- **Removed entries are cleared out** when the entries are next moved, so a map whose keys come and go stays the same size. The blocks it moved out of stay in the arena until a `reset`, like a vector's.
+- Traps: code 2 for an entry number that is out of range or removed; code 4 for a key size that is not positive, or a size that is negative or above 2^30; code 5 when the arena has no memory.
+
 ## The full stack
 
 tokencraft owns every layer from the command line to the bytes of the executable: no LLVM, no system assembler and no system linker. There is no IDE, editor kit or language server. Every tool is a subcommand of one `tokencraft` command-line program, and every subcommand is stateless: it reads only the files and standard input it is given, writes only standard output and the files it is told to write, keeps no cache, daemon or config between runs, and gives the same output for the same input. Agents drive it the way they drive any shell tool. The whole project is open source under the MIT License, copyright Mirae Research (미래 리서치), at github.com/team-mirae/tokencraft. That repository's Releases page is the official place to download the toolchain: one archive per host holding the single `tokencraft` binary, built and tested by the release workflow when a version tag is pushed. The last column flags where owning a layer has a real cost.

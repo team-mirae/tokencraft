@@ -6,4 +6,5 @@ pub const MODULES: &[(&str, &str)] = &[
     ("std/arena.tc", include_str!("../std/arena.tc")),
     ("std/vec.tc", include_str!("../std/vec.tc")),
     ("std/list.tc", include_str!("../std/list.tc")),
+    ("std/map.tc", include_str!("../std/map.tc")),
 ];
