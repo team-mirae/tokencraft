@@ -645,6 +645,23 @@ A key is a record the caller owns, aligned to 8: `@std.rsa.public_size` (1584) b
 - A private-key operation at 4096 bits takes about 600 million steps in the interpreter, above the default `--fuel` of 100 million; one at 2048 bits takes about 75 million. Making a key of 4096 bits needs some hundred such exponentiations and is not practical in the interpreter: it is a matter for a build.
 - Traps: code 4 for a negative length.
 
+### `@std.chacha`
+
+ChaCha20, Poly1305 and the AEAD made of the two, as RFC 8439 defines them. A key is 32 bytes, a nonce 12 and a tag 16.
+
+| Function | Signature | Behaviour |
+| --- | --- | --- |
+| `@std.chacha.seal` | `(params %key ptr %nonce ptr %aad ptr %alen i64 %in ptr %n i64 %out ptr %tag ptr) (rets) (eff !raw !trap)` | ChaCha20-Poly1305: encrypts the `n` bytes at `in` to `out` and writes the tag over them and the associated data to `tag` |
+| `@std.chacha.open` | `(params %key ptr %nonce ptr %aad ptr %alen i64 %in ptr %n i64 %tag ptr %out ptr) (rets bool) (eff !raw !trap)` | Checks the tag, and only if it is right decrypts the `n` bytes at `in` to `out` and returns true |
+| `@std.chacha.xor` | `(params %key ptr %nonce ptr %counter i64 %in ptr %out ptr %n i64) (rets) (eff !raw !trap)` | ChaCha20 alone: combines the `n` bytes at `in` with the key stream that starts at block `counter` |
+| `@std.chacha.block` | `(params %key ptr %counter i32 %nonce ptr %out ptr) (rets) (eff !raw)` | Writes the 64 bytes of key stream of one block |
+| `@std.chacha.poly1305` | `(params %key ptr %p ptr %n i64 %tag ptr) (rets) (eff !raw !trap)` | Poly1305 alone: the tag of the `n` bytes at `p` under a 32-byte one-time key |
+
+- **The nonce is the caller's.** Nothing here is random, and a nonce used twice under one key gives away the difference of the plaintexts and lets tags be forged. A Poly1305 key is for one message; the AEAD makes its own from the key and the nonce.
+- **`open` writes nothing on a wrong tag,** and compares the whole tag before its one branch on the result. `in` and `out` may be the same address.
+- There are no tables and no branches on secret data: ChaCha20 is additions, rotations and exclusive ors, and Poly1305 multiplies limbs of 26 bits and reduces with masks.
+- Traps: code 4 for a negative length, a plaintext above 2^38 - 64 bytes, or, in `xor`, a counter outside 0 to 2^32 - 1 or one that the blocks needed would take past 2^32.
+
 ## The full stack
 
 tokencraft owns every layer from the command line to the bytes of the executable: no LLVM, no system assembler and no system linker. There is no IDE and no language server. The one thing kept for editors is a syntax highlighting grammar in `utils/highlight/`; it is outside the toolchain, and no command reads it. Every tool is a subcommand of one `tokencraft` command-line program, and every subcommand is stateless: it reads only the files and standard input it is given, writes only standard output and the files it is told to write, keeps no cache, daemon or config between runs, and gives the same output for the same input. Agents drive it the way they drive any shell tool. The whole project is open source under the MIT License, copyright Mirae Research, at github.com/team-mirae/tokencraft. That repository's Releases page is the official place to download the toolchain: one archive per host holding the single `tokencraft` binary, built and tested by the release workflow when a version tag is pushed. The last column flags where owning a layer has a real cost.
