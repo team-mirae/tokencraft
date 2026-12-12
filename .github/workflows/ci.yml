@@ -77,6 +77,9 @@ jobs:
   site:
     needs: same-on-both
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: site
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -89,3 +92,16 @@ jobs:
         with:
           name: site
           path: site/
+      # The Vercel project is connected to this repository with site as its production branch,
+      # so pushing the assembled page there publishes it. No other branch is ever deployed.
+      - name: Publish the page to the site branch
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          parent=""
+          if git fetch -q --depth 1 origin site; then parent="-p FETCH_HEAD"; fi
+          export GIT_INDEX_FILE="$RUNNER_TEMP/site-index"
+          git --work-tree=site add -A
+          commit=$(git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit-tree "$(git write-tree)" $parent -m "Product page for ${{ github.sha }}")
+          git push -q origin "$commit:refs/heads/site"
