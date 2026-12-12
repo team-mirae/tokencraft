@@ -69,6 +69,7 @@ def main():
     for t in ("amd64", "arm64"):
         for name in (f"milestone-{t}", f"milestone-{t}.s"): shutil.copy(os.path.join(built[t], name), args.out)
     shutil.copy(os.path.join(ROOT, "examples", "milestone.tc"), args.out)
+    shutil.copy(os.path.join(HERE, "vercel.json"), args.out)  # serves the listings and the source as text
     logos = os.path.join(ROOT, "assets", "logos")
     shutil.copy(os.path.join(logos, "tokencraft-lockup-horizontal.svg"), os.path.join(args.out, "tokencraft.svg"))
     shutil.copy(os.path.join(logos, "tokencraft-lockup-horizontal-white.svg"), os.path.join(args.out, "tokencraft-white.svg"))

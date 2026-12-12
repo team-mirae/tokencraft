@@ -9,6 +9,8 @@
 
 An agent-first programming language from Mirae Research. Agents write it, read it and patch it; nothing in it has to be human-readable.
 
+**[tokencraft-six.vercel.app](https://tokencraft-six.vercel.app)** shows the first milestone: one program compiled for x86-64 and AArch64, with both binaries, both listings and what each printed.
+
 > **Status: pre-alpha.** This repository holds the draft language spec and the first part of the toolchain: `tokencraft check`, `tokencraft test` and `tokencraft run`, the reference interpreter for Core, and `tokencraft build`, a first compiler from Core to static Linux executables for x86-64 and AArch64. Surface is not compiled yet.
 
 ## What it is
@@ -23,7 +25,7 @@ An agent-first programming language from Mirae Research. Agents write it, read i
 
 Compile one tokencraft program for amd64 and arm64 (Linux ELF, static, raw system calls) with tokencraft's own toolchain, run both natively in CI against the interpreter's output, and show both builds on the tokencraft product page, a Vercel project in `web/`. See [First milestone](docs/spec.md#first-milestone) in the spec.
 
-Where it stands: both backends are built, and every CI run compiles [`examples/milestone.tc`](examples/milestone.tc) for both targets on amd64 and arm64 machines, checks that the two machines emit the same bytes, runs each binary on its own architecture against the interpreter, and assembles the product page as the `site` artifact. The page is not published yet.
+Where it stands: both backends are built, and every CI run compiles [`examples/milestone.tc`](examples/milestone.tc) for both targets on amd64 and arm64 machines, checks that the two machines emit the same bytes, runs each binary on its own architecture against the interpreter, and assembles the product page as the `site` artifact. The page at [tokencraft-six.vercel.app](https://tokencraft-six.vercel.app) is that artifact, deployed to Vercel unchanged; the commit it was built from is printed on it.
 
 ## In this repository
 
