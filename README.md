@@ -35,7 +35,7 @@ Where it stands: both backends are built, and every CI run compiles [`examples/m
 | --- | --- |
 | [`docs/spec.md`](docs/spec.md) | The draft spec, v0: machine model, Core and Surface, the stateless grammar, the full stack, the first milestone and the decisions. |
 | [`src/`](src/) | The `tokencraft` command, in Rust with no dependencies: line-local lexer, parser, Core checker and interpreter, and the x86-64 and AArch64 code generators with their instruction encoders and the ELF writer. The commands are a library written against a host, so the same code is the command-line program and the WebAssembly module the playground runs. |
-| [`std/`](std/) | The standard library, in tokencraft: memory and containers (`@std.arena`, `@std.vec`, `@std.list`, `@std.map`) and cryptography (`@std.sha2`, `@std.sha3`, `@std.hmac`, `@std.hkdf`, `@std.aes`, `@std.mlkem`, `@std.bigint`). It is carried inside the `tokencraft` command, so nothing needs installing. |
+| [`std/`](std/) | The standard library, in tokencraft: memory and containers (`@std.arena`, `@std.vec`, `@std.list`, `@std.map`) and cryptography (`@std.sha2`, `@std.sha3`, `@std.hmac`, `@std.hkdf`, `@std.aes`, `@std.mlkem`, `@std.bigint`, `@std.rsa`). It is carried inside the `tokencraft` command, so nothing needs installing. |
 | [`tests/`](tests/) | Edge cases of every Core operation, of the runtime and of the calling convention, programs that must be rejected with a named diagnostic, programs for `tokencraft run` with their exit status, the test runner, and `native.py`, which runs every example as a native binary and compares it with the interpreter. |
 | [`reference/tokencraft.py`](reference/tokencraft.py) | A reference recognizer for the lexical and syntactic grammar, in Python 3 with no dependencies. |
 | [`examples/`](examples/) | A Core module, the milestone program (`milestone.tc`, which prints factorials through `@rt.write`), a program that uses the library's three containers (`collections.tc`), a Surface module and a patch, all accepted by the recognizer. |
@@ -96,6 +96,7 @@ Heap memory and containers come from four modules written in tokencraft; the mod
 | `@std.aes` | AES-256 (FIPS 197) with CTR mode and GCM (NIST SP 800-38A and 800-38D) |
 | `@std.mlkem` | ML-KEM-1024 (FIPS 203): key generation, encapsulation and decapsulation from caller-supplied random bytes |
 | `@std.bigint` | Unsigned numbers of up to 4096 bits: add, subtract, multiply, and Montgomery multiplication and exponentiation modulo an odd number |
+| `@std.rsa` | RSA up to 4096 bits (RFC 8017): RSAES-OAEP and RSASSA-PSS with SHA-512, private-key operations by the Chinese remainder theorem |
 
 The developer handles memory and the toolchain shows where: nothing is freed singly and nothing is reclaimed behind a program's back, so its memory use is the same on every machine. Every program has a memory budget, 1 GiB unless `--mem N` says otherwise, enforced identically by the interpreter and by a binary, so a program that allocates without end stops with one line that names the instruction that asked:
 

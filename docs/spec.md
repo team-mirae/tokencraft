@@ -617,6 +617,32 @@ Unsigned numbers of many words, and arithmetic modulo an odd number: what `@std.
 - Division, greatest common divisors and inverses are not here; the inverse modulo a prime `p` is the power `p - 2`.
 - Traps: code 4 from `from_bytes` if `len` is negative or more than `4 n`, and from `to_bytes` if `len` is negative.
 
+### `@std.rsa`
+
+RSA as RFC 8017 (PKCS #1 version 2.2) defines it: encryption with RSAES-OAEP and signatures with RSASSA-PSS, both with SHA-512 as the hash and MGF1 over SHA-512 as the mask generation function. A modulus may be up to 4096 bits. Numbers enter and leave as bytes with the most significant first, as the RFC writes them; a ciphertext and a signature are as many bytes as the modulus.
+
+A key is a record the caller owns, aligned to 8: `@std.rsa.public_size` (1584) bytes for a public key and `private_size` (4440) for a private one. A private key may be given wherever a public one is asked for.
+
+| Function | Signature | Behaviour |
+| --- | --- | --- |
+| `@std.rsa.public_init` | `(params %key ptr %n ptr %nlen i64 %e ptr %elen i64) (rets bool) (eff !raw !trap)` | Sets a public key from the modulus and the public exponent |
+| `@std.rsa.private_init` | `(params %key ptr %n ptr %nlen i64 %e ptr %elen i64 %p ptr %q ptr %dp ptr %dq ptr %qinv ptr) (rets bool) (eff !raw !trap)` | Sets a private key from the modulus, the public exponent, and `p`, `q`, `dP`, `dQ` and `qInv`, each half as many bytes as the modulus |
+| `@std.rsa.oaep_encrypt` | `(params %key ptr %msg ptr %mlen i64 %label ptr %llen i64 %seed ptr %out ptr) (rets bool) (eff !raw !trap)` | Encrypts the message with the 64-byte seed and writes the ciphertext; false if the message is too long |
+| `@std.rsa.oaep_decrypt` | `(params %key ptr %ct ptr %clen i64 %label ptr %llen i64 %out ptr) (rets i64) (eff !raw !trap)` | Decrypts, writes the message and returns its length; -1, with nothing written, if the ciphertext does not decode |
+| `@std.rsa.pss_sign` | `(params %key ptr %msg ptr %mlen i64 %salt ptr %slen i64 %sig ptr) (rets bool) (eff !raw !trap)` | Signs the message with the given salt and writes the signature; false if the salt is too long for the modulus or the result fails its check |
+| `@std.rsa.pss_verify` | `(params %key ptr %msg ptr %mlen i64 %sig ptr %siglen i64 %slen i64) (rets bool) (eff !raw !trap)` | Whether the signature is one of the message, made with a salt of `slen` bytes |
+| `@std.rsa.pss_sign_hash`, `pss_verify_hash` | as above, with `%mhash ptr` in place of `%msg ptr %mlen i64` | The same for a caller that has the 64-byte SHA-512 digest of the message |
+| `@std.rsa.public_op`, `private_op` | `(params %key ptr %out ptr %in ptr) (rets bool) (eff !raw)` | The RFC's primitives on numbers of the key's limbs; false if the number is not below the modulus, or if the private result fails its check |
+
+- **The random bytes are the caller's.** OAEP needs a seed of 64 bytes and PSS a salt, 64 bytes by custom; both must be fresh from a good random source for every call. A salt of no bytes is allowed and gives a signature that depends on the message alone. This module does not make keys: v0 has no source of random bytes to make them from.
+- **A key is checked when it is set.** The modulus must be odd and at most 512 bytes, and the exponent odd, at least 3 and below the modulus. A private key's modulus must be a multiple of 8 bytes long, with `p q` equal to it and `qInv q` equal to 1 modulo `p`; the two primes are then the same length, which is what the usual tools make. That `dP` and `dQ` belong to the primes is not checked, and nothing checks that `p` and `q` are prime.
+- **A private-key result is checked before it leaves.** It is raised to the public exponent and compared with the input, so a hardware fault or an inconsistent key gives false and no output, never a wrong signature, which could give the key away.
+- **Decryption says only that it failed.** A wrong key, a wrong label and a damaged ciphertext all return -1 with nothing written, and every byte of the padding is examined before the one branch on the verdict. The message may be up to the modulus length less 130 bytes, and `out` must have room for that.
+- **Verification takes the salt length,** as the RFC's does: a signature made with another length is refused.
+- Private-key operations use the Chinese remainder theorem and `@std.bigint.mont_pow`. There is no blinding, because blinding needs random numbers.
+- A private-key operation at 4096 bits takes about 600 million steps in the interpreter, above the default `--fuel` of 100 million; one at 2048 bits takes about 75 million.
+- Traps: code 4 for a negative length.
+
 ## The full stack
 
 tokencraft owns every layer from the command line to the bytes of the executable: no LLVM, no system assembler and no system linker. There is no IDE and no language server. The one thing kept for editors is a syntax highlighting grammar in `utils/highlight/`; it is outside the toolchain, and no command reads it. Every tool is a subcommand of one `tokencraft` command-line program, and every subcommand is stateless: it reads only the files and standard input it is given, writes only standard output and the files it is told to write, keeps no cache, daemon or config between runs, and gives the same output for the same input. Agents drive it the way they drive any shell tool. The whole project is open source under the MIT License, copyright Mirae Research, at github.com/team-mirae/tokencraft. That repository's Releases page is the official place to download the toolchain: one archive per host holding the single `tokencraft` binary, built and tested by the release workflow when a version tag is pushed. The last column flags where owning a layer has a real cost.
