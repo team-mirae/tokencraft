@@ -592,6 +592,31 @@ ML-KEM-1024 as FIPS 203 defines it: the key-encapsulation mechanism at security 
 - No branch, no address and no division depends on secret data: reduction modulo 3329 and compression multiply and shift. The branches on data are on public values, in the sampling of the matrix and the checks of the keys.
 - It does not trap on any input of its own; `!trap` is there because `@std.sha3` has it.
 
+### `@std.bigint`
+
+Unsigned numbers of many words, and arithmetic modulo an odd number: what `@std.rsa` is built on. A number of `n` limbs is `4 n` bytes at an address the caller owns, aligned to 4: `n` values of `i32`, the least significant first. A result may be the same address as an operand unless a row says otherwise.
+
+| Function | Signature | Behaviour |
+| --- | --- | --- |
+| `@std.bigint.from_bytes` | `(params %x ptr %n i64 %p ptr %len i64) (rets) (eff !raw !trap)` | Writes to `x` the number that the `len` bytes at `p` spell, the most significant first |
+| `@std.bigint.to_bytes` | `(params %x ptr %n i64 %out ptr %len i64) (rets bool) (eff !raw !trap)` | Writes `x` as `len` bytes, the most significant first; false if it does not fit |
+| `@std.bigint.add`, `sub` | `(params %r ptr %a ptr %b ptr %n i64) (rets i64) (eff !raw)` | Writes `a + b` or `a - b` to `r` and returns the carry or the borrow out of the top |
+| `@std.bigint.mul` | `(params %r ptr %a ptr %b ptr %n i64) (rets) (eff !raw)` | Writes the product to `r`, which is `2 n` limbs and must not overlap the operands |
+| `@std.bigint.lt`, `eq` | `(params %a ptr %b ptr %n i64) (rets bool) (eff !raw)` | Whether `a` is less than `b`, or equal to it |
+| `@std.bigint.is_zero` | `(params %a ptr %n i64) (rets bool) (eff !raw)` | Whether `a` is zero |
+| `@std.bigint.select` | `(params %r ptr %a ptr %b ptr %n i64 %take bool) (rets) (eff !raw)` | Writes `a` to `r` if `take` is true and `b` if not, without a branch |
+| `@std.bigint.mont_init` | `(params %ctx ptr %m ptr %n i64) (rets bool) (eff !raw)` | Sets a Montgomery context of `@std.bigint.mont_size` (1040) bytes, aligned to 8, for the modulus `m`; false unless `m` is odd, above 1, and of 1 to `max_limbs` (128) limbs |
+| `@std.bigint.mont_mul` | `(params %ctx ptr %r ptr %a ptr %b ptr) (rets) (eff !raw)` | Writes `a b / 2^(32 n)` modulo the modulus to `r`; one operand must be below the modulus |
+| `@std.bigint.mod_wide` | `(params %ctx ptr %r ptr %x ptr) (rets) (eff !raw)` | Writes the number `x` of `2 n` limbs, modulo the modulus, to `r` |
+| `@std.bigint.mont_pow` | `(params %ctx ptr %r ptr %a ptr %e ptr %elimbs i64) (rets) (eff !raw)` | Writes `a` to the power `e`, modulo the modulus, to `r`; for a secret exponent |
+| `@std.bigint.pow_public` | `(params %ctx ptr %r ptr %a ptr %e ptr %elimbs i64) (rets) (eff !raw)` | The same result, for a public exponent only |
+
+- **A modulus is at most 4096 bits,** 128 limbs, and a context serves one modulus.
+- **The limb counts are public; the numbers need not be.** No function but `pow_public` branches on a number or uses one as an address. `mont_pow` takes the exponent four bits at a time, and for each four bits squares four times, reads all sixteen entries of its table and multiplies once. `pow_public` multiplies only where a bit of the exponent is set, so its time shows the exponent: it is for exponents like 65537.
+- **The multiplication is the machine's.** Whether a processor multiplies two 32-bit numbers in the same time for all operands is outside this module.
+- Division, greatest common divisors and inverses are not here; the inverse modulo a prime `p` is the power `p - 2`.
+- Traps: code 4 from `from_bytes` if `len` is negative or more than `4 n`, and from `to_bytes` if `len` is negative.
+
 ## The full stack
 
 tokencraft owns every layer from the command line to the bytes of the executable: no LLVM, no system assembler and no system linker. There is no IDE and no language server. The one thing kept for editors is a syntax highlighting grammar in `utils/highlight/`; it is outside the toolchain, and no command reads it. Every tool is a subcommand of one `tokencraft` command-line program, and every subcommand is stateless: it reads only the files and standard input it is given, writes only standard output and the files it is told to write, keeps no cache, daemon or config between runs, and gives the same output for the same input. Agents drive it the way they drive any shell tool. The whole project is open source under the MIT License, copyright Mirae Research, at github.com/team-mirae/tokencraft. That repository's Releases page is the official place to download the toolchain: one archive per host holding the single `tokencraft` binary, built and tested by the release workflow when a version tag is pushed. The last column flags where owning a layer has a real cost.
