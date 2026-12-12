@@ -96,7 +96,7 @@ Heap memory and containers come from four modules written in tokencraft; the mod
 | `@std.aes` | AES-256 (FIPS 197) with CTR mode and GCM (NIST SP 800-38A and 800-38D) |
 | `@std.mlkem` | ML-KEM-1024 (FIPS 203): key generation, encapsulation and decapsulation from caller-supplied random bytes |
 | `@std.bigint` | Unsigned numbers of up to 4096 bits: add, subtract, multiply, and Montgomery multiplication and exponentiation modulo an odd number |
-| `@std.rsa` | RSA up to 4096 bits (RFC 8017): RSAES-OAEP and RSASSA-PSS with SHA-512, private-key operations by the Chinese remainder theorem |
+| `@std.rsa` | RSA up to 4096 bits (RFC 8017): RSAES-OAEP and RSASSA-PSS with SHA-512, private-key operations by the Chinese remainder theorem, and key generation from a caller-supplied seed |
 
 The developer handles memory and the toolchain shows where: nothing is freed singly and nothing is reclaimed behind a program's back, so its memory use is the same on every machine. Every program has a memory budget, 1 GiB unless `--mem N` says otherwise, enforced identically by the interpreter and by a binary, so a program that allocates without end stops with one line that names the instruction that asked:
 
