@@ -1,0 +1,530 @@
+# tokencraft: an agent-first programming language, draft spec v0
+
+Draft of 12 December 2026.
+
+## Summary
+
+tokencraft is a two-layer language that agents write, read and patch. Nothing in it has to be human-readable: it uses ASCII and English words only because language models are trained on them. **Core** is a typed SSA instruction set: it is the normative abstract machine and lowers directly to x86-64 and AArch64 machine code. **Surface** adds structured forms (if, loop, for, match, structs, enums, slices), each defined by a lowering rule into Core. Both layers share one grammar.
+
+The grammar is parenthesised prefix notation with a closed, versioned keyword set and sigil-typed names. It is LL(1), lexable one line at a time, and has exactly one canonical text per program. "Stateless" is defined precisely in the grammar section as nine properties, S1 to S9.
+
+Defaults taken in this draft (each is listed again under Open questions):
+
+- **Target:** tokencraft owns the whole stack from the command line to the executable: its own Core machine, code generator, assembler and linker, all shipped as stateless open-source command-line tools, producing x86-64 (Linux) and AArch64 (macOS and Linux) binaries with no LLVM or system toolchain.
+- **Syntax:** S-expressions where every list starts with a keyword and every user name carries a sigil (`%` value, `@` global, `^` block, `#` type, `!` effect, `.` field).
+- **Block closure:** a basic block sees only the values passed to it, so each block reads on its own.
+- **No undefined behaviour** outside functions that declare the `!raw` effect; everything else is defined or traps deterministically.
+- **Effects in signatures:** `!trap`, `!raw`, `!alloc`, `!io`, checked syntactically.
+- **Naming:** every keyword and name is lowercase snake\_case (`div_s`, `parse_u64`). Dots appear only between module segments in `@` names (`@std.io.print`) and as the field sigil. Source files end in `.tc` and the command is `tokencraft`.
+- **Whole-line comments only:** a line whose first non-space characters are `;;` is a comment. Nothing can follow code on the same line. Exported documentation still uses `(doc "...")`, which lives in the tree.
+
+## Design goals
+
+An agent differs from a human programmer in four ways that shape the language. It sees code in fragments (grep hits, diffs, truncated files), so meaning must be recoverable from a fragment. It generates left to right, one token at a time, so every prefix must constrain what comes next. It is bad at counting and at holding implicit tables in mind, so nesting must be shallow and nothing may depend on precedence or inference. And it edits by replacing text, so the unit of meaning should be the unit of editing.
+
+| Human-language feature | Cost to an agent | Rule in tokencraft |
+| --- | --- | --- |
+| Operator precedence and associativity | Must recall a table to read `a - b * c`; silent misreads | Prefix forms only; every operation is `(op ...)` |
+| Significant whitespace, layout rules, ASI | Meaning changes with indentation an agent cannot see in a diff | Whitespace only separates tokens |
+| Lexer modes (string interpolation, heredocs, nested comments) | A line cannot be tokenised without the lines before it | Lexing is line-local (S2) |
+| Context-dependent identifiers (is `x` a type, a value, a macro?) | Needs a symbol table to parse | Name class is in the first byte (S1) |
+| Type inference and implicit conversions | Types exist only in the checker's head | Every result type is readable from the line (S6) |
+| Overloading, macros, operator sections | One spelling, many meanings | Closed keyword set, no macros (S3) |
+| Many ways to write one program | Noisy diffs, unstable hashes, style drift | One canonical text per tree (S8) |
+| Undefined behaviour | Bugs that tests cannot reveal | Defined or trapping, except inside `!raw` |
+| Comments trailing code or spanning lines | A line can't be read without knowing whether it sits inside a comment; edits leave stale notes on the wrong line | Whole-line `;;` comments attached to the next form; `(doc ...)` for exported docs |
+| Errors as prose for humans | Must be parsed back into structure | Diagnostics in tokencraft syntax, with paths and patch suggestions |
+
+Further goals:
+
+1. **Machine-checkable intent.** Effects in every signature, optional `pre` and `post` contracts, and `example` items that the compiler runs as tests.
+2. **Addressable structure.** Every node has a path such as `@app.parse/@parse_u64/^loop/%acc`, because names are unique in their scope (S9). Edits, diagnostics and traps all refer to paths.
+3. **Shallow nesting.** Core lines nest at most three levels inside a block; container forms nest at most three deep (module, function, block). An agent never counts more than a handful of closing brackets.
+4. **Token economy, not character economy.** Keywords are short, common mnemonics (`add`, `load`, `br`) that tokenisers already know. Sigils and parentheses are single tokens. Redundancy is accepted where it makes a line checkable on its own.
+5. **Machine-first.** Nothing has to be human-readable. Source is ASCII and keywords are English words or mnemonics only because models are trained on them, and where token cost or reliable generation conflicts with human readability, the model wins.
+
+## Machine model
+
+The lowest level is the instruction set itself, but raw assembly is the wrong floor for an agent: it is full of hidden state. Condition flags are set as a side effect, `idiv` reads and writes `rdx:rax` implicitly, shifts read their count from `cl`, and two targets mean two dialects. tokencraft therefore defines its own abstract machine, Core, one step above the ISA: every data dependency is a named operand, and every Core instruction maps to one to five machine instructions on each target.
+
+### Why not an existing IR
+
+| Option | For | Against | Verdict |
+| --- | --- | --- | --- |
+| Native assembly (x86-64, AArch64) | Truly lowest level; no abstraction cost | Hidden state (flags, implicit registers); two dialects; huge instruction sets | Lowering target, not the language |
+| WebAssembly | Portable, sandboxed, well specified | Stack machine: operands live in implicit stack state; no direct native ABI | Possible third target later |
+| LLVM IR | Mature optimiser, many targets | Large; `undef`, `poison` and many UB rules; textual format not stable across versions | Rejected: tokencraft owns the stack |
+| Cranelift IR | Block parameters, small, fast | An embedded IR, not a source language; no effect system | Closest model; borrowed from |
+| **tokencraft Core (own)** | Exactly the properties S1 to S9; no UB outside `!raw` | We write the backend ourselves | **Chosen** |
+
+### Layers
+
+1. **Surface:** structured forms. Defined only by lowering into Core.
+2. **Core:** typed SSA with block parameters. The normative semantics; everything is specified here.
+3. **Targets:** x86-64 (SysV ABI on Linux) and AArch64 (AAPCS64 on Linux, Apple arm64 ABI on macOS). Core lowers straight to machine code and an executable through tokencraft's own assembler and linker; an assembly listing can be printed beside it, so an agent can always read what was emitted.
+
+### The abstract machine
+
+- **Values:** `i8`, `i16`, `i32`, `i64` are sign-less bit vectors; signedness lives in the operation (`div_s`, `lt_u`). `f32` and `f64` are IEEE 754 binary32 and binary64. `bool` is its own type. `ptr` is a 64-bit address.
+- **Memory:** one flat, byte-addressed, little-endian space of 2^64 bytes. Plain loads and stores may be unaligned (both targets allow it for normal memory in user mode). Three kinds of region exist: frame slots from `stack` (freed on return), globals from `data` items, and heap memory from the runtime allocator (`!alloc`).
+- **Frames:** a call pushes a frame holding the current block and an environment that maps `%` names to values.
+- **Block closure:** on every branch the environment is replaced by the target block's parameters. Apart from memory, the only state that crosses a block boundary is the argument list written on the branch.
+- **Termination of a step:** each instruction either produces values, changes memory, transfers control, or traps. A trap stops the process with a code, a message and the path of the trapping instruction.
+- **Concurrency:** none in v0. A single thread, so no data races and no memory-ordering model yet.
+
+### Machine-level guarantees the spec pins down
+
+The two targets disagree on several edge cases, so Core defines each one and the backend pays the cost where a target differs:
+
+- **Integer division** by zero, and `MIN / -1` for `div_s`, trap. x86-64 `idiv` faults on both; AArch64 `sdiv` returns 0 or `MIN`, so the AArch64 backend inserts checks.
+- **Shift counts** are taken modulo the bit width. Both ISAs do this natively for 32- and 64-bit shifts; 8- and 16-bit shifts need an explicit mask.
+- **Floating point** uses round-to-nearest-even only, no fused contraction unless `fma` is written, and arithmetic that yields NaN yields the canonical quiet NaN, because the two targets produce different NaN bit patterns.
+- **Integer arithmetic** wraps modulo 2^n. Overflow is detected only by the explicit `_ovf` operations.
+
+## Syntax and grammar
+
+tokencraft's syntax is stateless in a precise sense: the lexer is a regular function of a single line, and the parser is a deterministic LL(1) machine whose only state is its bracket stack. Nothing the checker learns ever feeds back into lexing or parsing, so there is no equivalent of C's typedef problem.
+
+### What "stateless" means: properties S1 to S9
+
+| Id | Property | Consequence for an agent |
+| --- | --- | --- |
+| S1 | The class of every token is fixed by its first byte | A token's role is known without context |
+| S2 | No token spans a line break, so any line lexes alone | A grep hit or diff hunk is always tokenisable |
+| S3 | The keyword set is closed and versioned by `(lang N)`; user names always carry a sigil | New keywords can never change an old program; no reserved-word clashes |
+| S4 | Every `(` is fused with the keyword after it into one head token, and each head keyword has exactly one production | LL(1); any balanced fragment starting at a head parses on its own |
+| S5 | No precedence, associativity, optional delimiters or layout | One reading per text |
+| S6 | An expression's result type follows from its own text plus the declarations it names by sigil; literals take the type argument of their form | No inference; each line is type-checked with a few lookups |
+| S7 | Block closure: a Core block refers only to its `in` values, literals and globals | A block is a closed unit; Surface has lexical scope with no shadowing |
+| S8 | A total printer exists with parse(print(t)) = t, and each tree has exactly one canonical text | Stable hashes, minimal diffs, no style debates |
+| S9 | Each `%` name and `^` label is bound once per function; each `@` and `#` name once per module | Every node has a unique path |
+
+### Lexical grammar
+
+Applied to each line on its own. Whitespace is the space character and the line feed; tabs and carriage returns are errors. Source text is ASCII: printable characters 0x20 to 0x7E plus the line feed. Any other byte, in a string or anywhere else, is an error; a string carries other bytes as \\xNN escapes. Two atoms must be separated by a space; an atom may be followed directly by `)`.
+
+```ebnf
+line    = comment | { token } ;              (* any line, lexed alone *)
+comment = { " " } ";;" [ " " { cchar } ] ;   (* the whole line *)
+token   = head | ")" | word | local | global | label | tname
+        | effect | field | int | float | string ;
+head    = "(" keyword ;                      (* no space allowed between *)
+word    = keyword ;                          (* types, literals: i64, true, nan *)
+keyword = ident ;                            (* must be in the closed set *)
+ident   = lower { alnum } { "_" alnum { alnum } } ;   (* snake_case *)
+local   = "%" ident ;
+global  = "@" ident { "." ident } ;
+label   = "^" ident ;
+tname   = "#" ident ;
+effect  = "!" ident ;
+field   = "." ident ;
+int     = [ "-" ] dec ;
+float   = [ "-" ] dec "." digit { digit } [ "e" [ "-" ] dec ] ;
+dec     = "0" | nonzero { digit } ;
+string  = '"' { schar | escape } '"' ;
+schar   = (* printable ASCII 0x20..0x7E except '"' and '\' *) ;
+escape  = "\" ( "n" | "t" | "\" | '"' | "x" hex hex ) ;
+cchar   = (* printable ASCII 0x20..0x7E *) ;
+alnum   = lower | digit ;
+lower   = "a" .. "z" ;  digit = "0" .. "9" ;  nonzero = "1" .. "9" ;
+hex     = digit | "a" .. "f" ;
+```
+
+First-byte table (S1): `(` head, `)` close, `a`-`z` keyword, `%` local, `@` global, `^` label, `#` type name, `!` effect, `.` field, `0`-`9` or `-` number, `"` string, and `;` a comment line (only as the first non-space byte of a line). Integers are decimal only and floats have one canonical spelling, so each number has exactly one text. Names are snake\_case: lowercase letters and digits in segments joined by single underscores, so `parse_u64` is valid and `parse__u64`, `_x` and `x_` are not. A `;` anywhere but the start of a line is an error, so there are no trailing comments and a comment never changes how the rest of a line lexes.
+
+### Syntactic grammar
+
+Over head tokens, so every choice is made by one token of lookahead. `(kw` below is the head token for keyword `kw`.
+
+```ebnf
+module  = "(module" global "(lang" int ")" { "(use" global ")" } { item } ")" ;
+item    = fn | extern | data | const | typedef | example ;
+
+fn      = "(fn" global sig { attr } ( block { block } | body ) ")" ;
+sig     = "(params" { local type } ")" "(rets" { type } ")" "(eff" { effect } ")" ;
+attr    = "(doc" string ")" | "(pre" expr ")" | "(post" expr ")" | "(export" ")" ;
+extern  = "(extern" global sig string ")" ;          (* string = linker symbol *)
+data    = "(data" global int { datum } ")" ;          (* int = alignment *)
+datum   = "(bytes" string ")" | "(zero" int ")" | "(word" type value ")" ;
+const   = "(const" global type value ")" ;
+example = "(example" global "(args" { expr } ")"
+          ( "(expect" { expr } ")" | "(expect_trap" int ")" ) ")" ;
+
+(* Core *)
+block   = "(block" label "(in" { local type } ")" { inst } term ")" ;
+inst    = "(let" binder op ")" | "(do" op ")" ;
+binder  = local | "(vals" local local { local } ")" ;
+op      = head { atom | ctype } ")" ;           (* Core: operands are atoms, no nesting *)
+term    = "(br" target ")"
+        | "(cbr" value "(to" target ")" "(to" target ")" ")"
+        | "(switch" type value { "(when" int target ")" } "(default" target ")" ")"
+        | "(ret" { value } ")" | "(tail" global { value } ")" | "(trap" int string ")" ;
+target  = label { value } ;
+value   = local | int | float | "true" | "false" | "inf" | "nan" ;
+atom    = value | word | global | tname | field | string ;
+
+(* Types *)
+type    = "i8" | "i16" | "i32" | "i64" | "f32" | "f64" | "bool" | "ptr" | tname | ctype ;
+ctype   = "(slice" type ")" | "(array" int type ")" | "(result" type type ")" ;
+typedef = "(type" tname ( "(struct" { "(field" field type ")" } ")"
+                         | "(enum" { "(variant" field [ type ] ")" } ")" ) ")" ;
+
+(* Surface *)
+body    = "(body" { stmt } ")" ;
+stmt    = inst' | "(var" local type expr ")" | "(set" local expr ")"
+        | "(if" expr "(then" { stmt } ")" [ "(else" { stmt } ")" ] ")"
+        | "(loop" label { stmt } ")" | "(break" label ")" | "(continue" label ")"
+        | "(for" label local ( "(each" expr ")" | "(range" type expr expr ")" ) { stmt } ")"
+        | "(match" expr { "(case" field [ local ] { stmt } ")" } ")"
+        | "(ret" { expr } ")" | "(trap" int string ")" ;
+inst'   = "(let" binder expr ")" | "(do" expr ")" ;   (* nesting allowed *)
+expr    = atom | head { expr | ctype } ")" ;
+```
+
+The context-free grammar deliberately treats every operation as `head { operand } ")"`. Arity and operand kinds per operation come from the operation table in the next section, checked after parsing, so adding an operation never touches the grammar. Core's rule that operands are atoms, never nested forms, is likewise checked after parsing, so let and do have one production shared by both layers.
+
+### Canonical form (S8)
+
+- One space between tokens and none before `)`. A head token such as `(add` never contains a space.
+- Leaf forms (instructions, terminators, statements without children, `use`, `data`, `example`) print on one line.
+- Container forms (`module`, `fn`, `block`, `body`, `type`, `if`, `then`, `else`, `loop`, `for`, `match`, `case`) print their head line, then each child on its own line indented two spaces, then `)` alone at the container's indentation.
+- A function's head line holds its whole signature, so `grep '(fn @name'` returns it in one line.
+- A comment line prints at the indentation of the form after it, or of the container's closing `)` when it is last. Comments belong to the canonical text but are left out of the item's hash, so editing one never changes what the item means.
+- An empty `else` is omitted. Items keep source order; item identity is a hash of the item's own canonical text without its comment lines, so reordering never changes an item's hash.
+- Every line is therefore one of three kinds: a complete balanced form, a container's opening line, or a lone `)`. Line diffs are instruction diffs.
+
+### Paths (S9)
+
+`@module/@item/^label/%name` names any binding; Surface statements without names are addressed by index, as in `@demo.parse/@parse_u64/body/4`. Diagnostics, traps and patches use paths.
+
+## Core semantics
+
+Core is a typed SSA language with block parameters. Its operations are total or trap deterministically; the only escape hatch is `!raw`, which a function must declare in its signature.
+
+### Operations
+
+The result type column is what makes S6 hold: it depends only on the operation and its type arguments. `T` is an integer type, `F` a float type.
+
+| Operation | Form | Result | Effect | Defined behaviour |
+| --- | --- | --- | --- | --- |
+| `add` `sub` `mul` | `(add T a b)` | T | none | Wraps modulo 2^n |
+| `add_ovf_s` `add_ovf_u`, `sub_ovf_*`, `mul_ovf_*` | `(mul_ovf_u T a b)` | T, bool | none | Wrapped result plus an overflow flag |
+| `div_s` `div_u` `rem_s` `rem_u` | `(div_s T a b)` | T | `!trap` | Traps if b = 0, and on `MIN / -1` for `div_s`; `rem_s MIN -1` is 0 |
+| `and` `or` `xor` | `(and T a b)` | T | none | T may also be `bool` |
+| `shl` `shr_s` `shr_u` | `(shl T a n)` | T | none | n taken modulo the bit width of T |
+| `eq` `ne` `lt_s` `lt_u` `le_*` `gt_*` `ge_*` | `(lt_u T a b)` | bool | none | T may be `ptr`; `eq` and `ne` also take `bool` |
+| `sel` | `(sel T c a b)` | T | none | c is `bool` |
+| `fadd` `fsub` `fmul` `fdiv` `fsqrt` `fneg` `fabs` `fmin` `fmax` `fma` | `(fadd F a b)` | F | none | IEEE 754, round to nearest even, canonical NaN |
+| `feq` `fne` `flt` `fle` `fgt` `fge` | `(flt F a b)` | bool | none | Ordered; `fne` is true if either operand is NaN |
+| `zext` `sext` `trunc` | `(zext A B x)` | B | none | Width change |
+| `itof_s` `itof_u` | `(itof_s T F x)` | F | none | Round to nearest even |
+| `ftoi_s` `ftoi_u` | `(ftoi_s F T x)` | T | `!trap` | Truncates toward zero; traps on NaN or out of range |
+| `fext` `ftrunc` `bitcast` | `(bitcast A B x)` | B | none | `bitcast` needs equal widths |
+| `load` | `(load T p)` | T | `!raw` | Any alignment |
+| `store` | `(do (store T p v))` | none | `!raw` | Any alignment |
+| `copy` `fill` | `(do (copy p q n))` | none | `!raw` | `copy` has memmove semantics |
+| `ptradd` `ptrtoint` `inttoptr` | `(ptradd p n)` | ptr / i64 | none | Wrapping arithmetic on addresses |
+| `stack` | `(stack size align)` | ptr | none | Frame slot, zero-filled, freed on return |
+| `addr` | `(addr @g)` | ptr | none | Address of a `data` item |
+| `call` | `(call @f v...)` | rets of `@f` | effects of `@f` | Arity and types checked against `@f` |
+
+Indirect calls and function pointers are left out of v0 (see Open questions).
+
+### Effects
+
+A function declares a set of effects with `(eff ...)`. The checker requires that every operation and every callee in the body has effects contained in that set. The check is syntactic, so it never needs a proof.
+
+- `!trap`: may stop the process with a trap.
+- `!raw`: may read or write memory without checks; undefined behaviour is possible only here.
+- `!alloc`: may allocate from the heap.
+- `!io`: may perform I/O, read clocks or read randomness; this is the only source of nondeterminism.
+
+A function with `(eff)` is pure: deterministic, cannot trap, and touches no memory except its own frame and the slices it was given. Effects of `extern` items are declared and trusted. Termination is not tracked.
+
+### Control flow and calls
+
+- A function is a list of blocks; the first is the entry block, and its `in` list must equal the `params` list.
+- Each block ends in exactly one terminator: `br`, `cbr`, `switch`, `ret`, `tail` (a guaranteed tail call) or `trap`.
+- Branch arguments are matched to the target's `in` list by position and type. Under block closure (S7), nothing else carries over.
+- Every function uses the platform C calling convention, so exported functions need no shim.
+
+### Errors
+
+There are three tiers, and no exceptions or unwinding:
+
+1. **Compile-time diagnostics,** printed as tokencraft forms with a path and, where possible, a suggested patch.
+2. **Recoverable errors as values.** Core returns an extra status value; Surface has `(result T E)` and `try`.
+3. **Traps.** The process stops, prints one line such as `(trap 2 "index out of bounds" (at @demo.parse/@f/body/3))` on stderr, and exits with status 70. Codes 1 to 99 are reserved (1 division, 2 bounds, 3 float conversion, 4 contract); explicit `trap` uses codes from 100.
+
+### Contracts and examples
+
+- `(pre e)` and `(post e)` take pure boolean Surface expressions. `(out N)` names the Nth return value and `implies` is available. Contracts are checked in every build by default and trap with code 4.
+- `(example @f (args ...) (expect ...))` items are run by `tokencraft test`. They double as documentation an agent can trust, because they are executed.
+
+### Surface lowering
+
+Surface exists only as these rewrites into Core.
+
+| Surface form | Core lowering |
+| --- | --- |
+| `var`, `set` | Standard SSA construction: each `set` makes a fresh name; values live at a join become block parameters |
+| `if` | `cbr` to then and else blocks, then a join block |
+| `loop`, `for` | A header block whose parameters are the loop-carried values; `break` goes to the exit block, `continue` to the header |
+| `for ... (each xs)` | An `i64` index loop over the slice's pointer and length; loads need no bounds check, so no `!trap` |
+| `(at T xs i)` | Bounds check `cbr` to a trap block (code 2), then `load`; requires `!trap` |
+| `match`, `try` | Load the tag, `switch` on it; `try` returns early on `.err` |
+| Nested expressions | Evaluated left to right, depth first, each into a fresh `%` name |
+| `(slice T)` | Two values: `ptr` and `i64` length |
+| `#struct` | One value per scalar field when there are 4 or fewer fields; otherwise a frame slot and a `ptr` |
+| `#enum`, `(result T E)` | An `i32` tag plus the payload values of the largest case |
+
+Memory management in Surface is explicit: heap memory comes from an arena passed as a parameter to any `!alloc` function. There is no garbage collector.
+
+### Lowering Core to the targets
+
+| Core | x86-64 | AArch64 |
+| --- | --- | --- |
+| `(add i32 %a %b)` | `add r32, r32` or `lea` | `add w, w, w` |
+| `(div_s i64 %a %b)` | zero test, `MIN / -1` test, `cqo`, `idiv` | `cbz` to trap, `MIN / -1` test, `sdiv` |
+| `(shl i8 %a %n)` | `and cl, 7`, `shl r8, cl` | `and w, w, #7`, `lsl w` |
+| `(lt_s i64 %a %b)` | `cmp`, `setl` | `cmp`, `cset lt` |
+| `(sel i64 %c %a %b)` | `test`, `cmovne` | `tst`, `csel` |
+| `(load i64 %q)` | `mov r64, [q]` | `ldr x, [q]` |
+| `(cbr %c (to ...) (to ...))` | `test`, `jne`, `jmp` | `cbnz`, `b` |
+| `(trap N "m")` | `call tokencraft_rt_trap` (never returns) | `bl tokencraft_rt_trap` |
+
+Block parameters become parallel moves in each predecessor, with critical edges split first. v0 uses linear-scan register allocation and always keeps a frame pointer, so stack traces work. Register x18 is never used on Apple targets. The backend encodes machine code itself, and builds are deterministic: the same source gives the same bytes.
+
+## The full stack
+
+tokencraft owns every layer from the command line to the bytes of the executable: no LLVM, no system assembler and no system linker. There is no IDE, editor kit or language server. Every tool is a subcommand of one `tokencraft` command-line program, and every subcommand is stateless: it reads only the files and standard input it is given, writes only standard output and the files it is told to write, keeps no cache, daemon or config between runs, and gives the same output for the same input. Agents drive it the way they drive any shell tool. The whole project is open source under the MIT License, copyright Mirae Research (미래 리서치), at github.com/team-mirae/tokencraft. The last column flags where owning a layer has a real cost.
+
+| Layer | Command and what it does | Cost worth weighing |
+| --- | --- | --- |
+| Agent interface | `tokencraft get` prints a node by path; `tokencraft patch` applies `patch` forms and prints the new item hashes | Small |
+| Formatter | `tokencraft fmt`: the canonical printer and item hashes | Small |
+| Front end | `tokencraft check`: line-local lexer, LL(1) parser, checker for types, effects and S1 to S9; diagnostics come out as forms on standard output | Small |
+| Surface lowering | `tokencraft lower`: prints the Core text that a Surface file rewrites to | Moderate |
+| Core interpreter | `tokencraft test`: the reference semantics; runs `example` items before any backend exists and is the test oracle for the backends | Small |
+| Optimiser | Part of `tokencraft build`; none in v0, SSA passes later (constant folding, inlining, dead-code removal) | Code will run slower than C built with LLVM or GCC for a long time; closing that gap is years of work |
+| Code generator | Part of `tokencraft build`: instruction selection and linear-scan register allocation for x86-64 and AArch64 | Moderate |
+| Assembler | Part of `tokencraft build`: encodes instructions to bytes directly; an option prints the assembly as a listing beside the binary | x86-64 encoding is irregular, so it starts with the subset Core uses; AArch64 is regular |
+| Object writer and linker | Part of `tokencraft build`: writes ELF executables on Linux and Mach-O executables on macOS, and links tokencraft modules itself | Calling C through `extern` means reading system object files, archives and shared libraries and writing dynamic-linking tables; macOS on Apple silicon runs only signed executables, so the writer must also produce an ad-hoc code signature |
+| Runtime and OS boundary | Process entry, trap handler, arena allocator and I/O, all in tokencraft | Linux keeps a stable system-call interface, so Linux binaries can skip libc entirely; macOS does not, so macOS binaries must load libSystem dynamically |
+| Standard library | `@std.*`, written in tokencraft | Grows with use |
+| Debug information | Paths in every trap first; DWARF line tables later so existing debuggers can step through code; no debugger of our own | DWARF is large |
+| Packages | Modules addressed by content hash; `tokencraft fetch` downloads one by hash only when asked, and every other command stays offline | Needs a hosting decision later |
+| Statelessness | No build cache, daemon or config file anywhere in the stack | Every build is a full rebuild unless the caller passes earlier outputs back in, keyed by item hash; for large programs that is the price of having no hidden state |
+
+Build order: the front end, formatter and interpreter first (`check`, `fmt`, `get`, `patch`, `test`), then x86-64 with its own ELF writer on Linux, then AArch64 and Mach-O.
+
+## First milestone
+
+Compile one tokencraft program for amd64 (x86-64) and arm64 (AArch64) with tokencraft's own toolchain, and show both builds on the official tokencraft product page, a Vercel web project.
+
+Scope, kept as small as the goal allows:
+
+- **Language:** Core only. Surface, the optimiser and `extern` wait.
+- **Targets:** Linux ELF for both architectures. Both binaries are static and make raw system calls, so the milestone needs no libc, no dynamic linking, no Mach-O and no code signing. macOS arm64 comes after it.
+- **Program:** one Core file that uses calls, branches, loads and stores, and writes to standard output, such as the digits example in this spec printing its result. Its `example` items must pass in the interpreter before either backend runs it.
+- **Tools:** `tokencraft check`, `tokencraft test` (the interpreter, used as the oracle) and `tokencraft build --target amd64` and `--target arm64` (code generator, assembler and ELF writer for each).
+- **Proof:** CI builds the program twice per target and checks the binaries are byte-identical, runs each on a native runner (GitHub has amd64 and arm64 Linux runners), and checks its output against the interpreter's.
+- **Product page:** a Vercel project in the repository's `web/` folder, following the Mirae Research interface guidelines. For the one program it shows the `.tc` source, both assembly listings side by side, each binary's size and SHA-256 with a download, and the output each printed on its native runner. The page is static: CI produces everything it shows, and the page only displays it.
+
+Done when one commit produces both binaries, both run natively with the interpreter's output, and the page shows them.
+
+The milestone needs four of the open questions settled first: block closure (5), keyword spelling (6), signedness (9) and the compiler's own language (12). The others can wait until after it.
+
+## Worked examples
+
+Both modules below, and a sample patch, are accepted by a reference recognizer (about 280 lines of Python) that implements the lexical and syntactic grammar above. It also confirms two of the stateless claims on these files: lexing line by line gives exactly the same tokens as lexing the whole file, and every instruction line and every block parses on its own. It rejects nested operands inside Core, a space inside a head token, a dotted keyword such as `div.s`, a double underscore in a name, a single `;`, a comment after code and any non-ASCII byte, as the grammar requires. The recognizer is `reference/tokencraft.py` in this repository and the example files are in `examples/`.
+
+### Core: addition, a raw loop, checked division
+
+```lisp
+(module @demo.core
+  (lang 0)
+  (fn @add (params %a i32 %b i32) (rets i32) (eff)
+    (doc "Wrapping 32-bit addition.")
+    (export)
+    (block ^entry (in %a i32 %b i32)
+      (let %s (add i32 %a %b))
+      (ret %s)
+    )
+  )
+  (fn @sum_raw (params %p ptr %n i64) (rets i64) (eff !raw)
+    (doc "Sum of n i64 values starting at p. Caller guarantees the memory.")
+    (block ^entry (in %p ptr %n i64)
+      (br ^loop %p %n 0 0)
+    )
+    (block ^loop (in %p ptr %n i64 %i i64 %acc i64)
+      (let %done (ge_s i64 %i %n))
+      (cbr %done (to ^exit %acc) (to ^body %p %n %i %acc))
+    )
+    (block ^body (in %p ptr %n i64 %i i64 %acc i64)
+      ;; the backend folds the next two lines into one load address
+      (let %off (mul i64 %i 8))
+      (let %q (ptradd %p %off))
+      (let %x (load i64 %q))
+      (let %acc2 (add i64 %acc %x))
+      (let %i2 (add i64 %i 1))
+      (br ^loop %p %n %i2 %acc2)
+    )
+    (block ^exit (in %r i64)
+      (ret %r)
+    )
+  )
+  (fn @div_checked (params %a i64 %b i64) (rets i64) (eff !trap)
+    (block ^entry (in %a i64 %b i64)
+      (let %q (div_s i64 %a %b))
+      (ret %q)
+    )
+  )
+  ;; examples run under `tokencraft test`
+  (example @add (args 2 3) (expect 5))
+  (example @add (args 2147483647 1) (expect -2147483648))
+  (example @div_checked (args 7 0) (expect_trap 1))
+)
+```
+
+Each block of `@sum_raw` can be read alone: `^body` names everything it uses in its own `in` list. The second `@add` example pins down wrapping, and the third pins down the division trap.
+
+### The same loop on the targets
+
+`@add` lowers to `lea eax, [rdi+rsi]` then `ret` on x86-64, and `add w0, w0, w1` then `ret` on AArch64. `@sum_raw` on AArch64, after folding `mul` and `ptradd` into the load's address mode and coalescing the block parameters into registers:
+
+```asm
+demo.core.sum_raw:          // x0 = %p, x1 = %n
+    mov   x2, #0            // %i
+    mov   x3, #0            // %acc
+.Lloop:
+    cmp   x2, x1
+    b.ge  .Lexit            // (ge_s i64 %i %n)
+    ldr   x4, [x0, x2, lsl #3]
+    add   x3, x3, x4
+    add   x2, x2, #1
+    b     .Lloop
+.Lexit:
+    mov   x0, x3
+    ret
+```
+
+### Surface: a pure sum and a parser with typed errors
+
+```lisp
+(module @demo.parse
+  (lang 0)
+  (use @std.io)
+  (type #parse_err
+    (enum
+      (variant .empty)
+      (variant .bad_digit i64)
+      (variant .overflow)
+    )
+  )
+  (fn @sum (params %xs (slice i64)) (rets i64) (eff)
+    (doc "Wrapping sum of a slice. Pure: cannot trap, allocate or do I/O.")
+    (body
+      (var %acc i64 0)
+      (for ^each %x (each %xs)
+        (set %acc (add i64 %acc %x))
+      )
+      (ret %acc)
+    )
+  )
+  (fn @parse_u64 (params %s (slice i8)) (rets (result i64 #parse_err)) (eff)
+    (doc "Parse ASCII decimal digits as an unsigned 64-bit integer.")
+    (post (implies (is_ok (out 0)) (gt_u i64 (len %s) 0)))
+    (body
+      (if (eq i64 (len %s) 0)
+        (then
+          (ret (err i64 #parse_err (tag #parse_err .empty)))
+        )
+      )
+      (var %acc i64 0)
+      (var %i i64 0)
+      (for ^digits %c (each %s)
+        ;; bytes below "0" wrap to large values, so one unsigned test covers both ends
+        (let %d (sub i8 %c 48))
+        (if (gt_u i8 %d 9)
+          (then
+            (ret (err i64 #parse_err (tag #parse_err .bad_digit %i)))
+          )
+        )
+        (let (vals %m %o1) (mul_ovf_u i64 %acc 10))
+        (let (vals %n %o2) (add_ovf_u i64 %m (zext i8 i64 %d)))
+        (if (or bool %o1 %o2)
+          (then
+            (ret (err i64 #parse_err (tag #parse_err .overflow)))
+          )
+        )
+        (set %acc %n)
+        (set %i (add i64 %i 1))
+      )
+      (ret (ok i64 #parse_err %acc))
+    )
+  )
+  (fn @report (params %s (slice i8)) (rets) (eff !io)
+    (body
+      (match (call @parse_u64 %s)
+        (case .ok %v
+          (do (call @std.io.print_i64 %v))
+        )
+        (case .err %e
+          (do (call @std.io.print (str "not a number")))
+        )
+      )
+      (ret)
+    )
+  )
+  (example @parse_u64 (args (str "42")) (expect (ok i64 #parse_err 42)))
+  (example @parse_u64 (args (str "4x")) (expect (err i64 #parse_err (tag #parse_err .bad_digit 1))))
+  (example @parse_u64 (args (str "18446744073709551616")) (expect (err i64 #parse_err (tag #parse_err .overflow))))
+)
+```
+
+`@parse_u64` is pure even though it reads its input: `each` cannot go out of bounds, and overflow is handled through `_ovf` operations rather than traps. `@report` must declare `!io` because it calls `@std.io.print`.
+
+### A diagnostic and the patch that fixes it
+
+Suppose an agent rewrites `@sum` to index with `(at i64 %xs %i)`, which can trap. The checker answers in tokencraft syntax, with a path and a suggested patch:
+
+```lisp
+(diag error effect_missing
+  (at @demo.parse/@sum/body/1/0)
+  (op at) (needs !trap) (declared)
+  (fix (patch @demo.parse (base "b3:9c41f0d2") (eff_set @sum !trap))))
+```
+
+Patches are a small grammar of their own. `base` is the hash of the canonical module text the patch was written against, so a stale patch is rejected instead of merged blindly:
+
+```ebnf
+patch = "(patch" global "(base" string ")" { edit } ")" ;
+edit  = "(put" item ")"                  (* insert, or replace the item of that name *)
+      | "(drop" global ")"
+      | "(put_block" global block ")"     (* replace one block by its label *)
+      | "(eff_set" global { effect } ")" ;
+```
+
+## Open questions
+
+Settled so far: the name (tokencraft, files `.tc`), lowercase snake\_case everywhere, whole-line `;;` comments, that nothing has to be human-readable, that tokencraft owns the full stack down to the binary with no IDE, that every tool is a stateless open-source command-line program, the MIT License with copyright held by Mirae Research (미래 리서치), and the first milestone above. What is left, ranked by how much of the language each one decides, with the default this draft recommends:
+
+| # | Question | Recommended default | Main alternative |
+| --- | --- | --- | --- |
+| 1 | Memory management in Surface | Explicit arenas passed to `!alloc` functions | Reference counting, or ownership and linear types |
+| 2 | Indirect calls and closures | Add typed function references (`fnref`, `calli`) in v0, with no closures; captured state is passed as an explicit argument | Leave them out of v0, which rules out callbacks and dispatch tables |
+| 3 | Generics | None in v0; monomorphised type parameters in v1 | Type parameters from the start |
+| 4 | Contracts | Checked at run time in every build | Static proof with an SMT solver, falling back to run time |
+| 5 | Block closure (S7) in Core | On: blocks see only their `in` values | Normal SSA dominance, fewer parameters but non-local reads |
+| 6 | Keyword spelling | Short English mnemonics that are one token in common tokenizers (`add`, `br`, `cbr`, `ptradd`), chosen by measuring token counts | Full words (`branch`, `branch_if`), which cost more tokens but may be generated more reliably |
+| 7 | Indentation in canonical text | Keep two spaces per level: it costs tokens but lets a model track nesting without counting brackets | Drop it, since layout is the one part of the text that mainly serves human eyes |
+| 8 | Canonical form: required or produced? | The compiler accepts any spacing and prints the canonical text back; CI rejects non-canonical files; hashes always use canonical text | Reject any non-canonical input outright |
+| 9 | Integer signedness | Sign-less types, with signed and unsigned operations | Distinct signed and unsigned types in Surface |
+| 10 | Concurrency | Single thread | Threads with atomics, or structured tasks |
+| 11 | Termination | Not tracked | A `!div` effect so `(eff)` means total |
+| 12 | Compiler implementation language | Rust | Self-host in tokencraft once Surface is usable |
+| 13 | Third target | None | WebAssembly for sandboxed execution |
+| 14 | `(doc ...)` beside comments | Keep both: `;;` for notes, `(doc ...)` for documentation that tools read and export | Treat the `;;` lines directly above an item as its documentation and drop `(doc ...)` |
+
+Next steps: settle the four questions the first milestone needs (5, 6, 9 and 12), then build the milestone in the order above, starting with the reference interpreter for Core so the `example` items can run before any backend exists. Measuring token cost and first-try correctness against C and Rust on a small LLM-written benchmark comes after the milestone.

@@ -1,0 +1,15 @@
+(patch @demo.parse
+  (base "b3:9c41f0d2")
+  (eff_set @sum !trap)
+  (put_block @sum_raw
+    (block ^body (in %p ptr %n i64 %i i64 %acc i64)
+      (let %off (mul i64 %i 8))
+      (let %q (ptradd %p %off))
+      (let %x (load i64 %q))
+      (let %acc2 (add i64 %acc %x))
+      (let %i2 (add i64 %i 1))
+      (br ^loop %p %n %i2 %acc2)
+    )
+  )
+  (drop @report)
+)
