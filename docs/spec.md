@@ -677,6 +677,23 @@ The Diffie-Hellman function X25519 on Curve25519, as RFC 7748 defines it. A priv
 - The ladder takes the same 255 steps for every key and swaps by masks; reduction is by carries and masks, with no branch and no address that depends on a secret.
 - The module also holds the arithmetic modulo 2^255 - 19 (`fe_add`, `fe_sub`, `fe_mul`, `fe_invert`, `fe_from_bytes`, `fe_to_bytes`, `fe_swap`, `fe_carry`) on elements of 16 limbs of `i64`, 128 bytes aligned to 8, for the modules built on the same field.
 
+### `@std.ed25519`
+
+The signature scheme Ed25519, as RFC 8032 defines it: the plain scheme, with no context and no prehash. A private key is the RFC's 32-byte seed, a public key is 32 bytes and a signature 64.
+
+| Function | Signature | Behaviour |
+| --- | --- | --- |
+| `@std.ed25519.public` | `(params %out ptr %seed ptr) (rets) (eff !raw !trap)` | Writes to `out` the public key of the private key at `seed` |
+| `@std.ed25519.sign` | `(params %sig ptr %seed ptr %msg ptr %n i64) (rets) (eff !raw !trap)` | Writes to `sig` the signature of the `n` bytes at `msg` under the private key at `seed` |
+| `@std.ed25519.verify` | `(params %sig ptr %key ptr %msg ptr %n i64) (rets bool) (eff !raw !trap)` | Whether `sig` is the signature of the `n` bytes at `msg` under the public key at `key` |
+
+- **The seed is the caller's:** 32 fresh random bytes from a good source, because nothing here is random. Signing itself needs no random bytes: the same key and message always give the same signature.
+- **`sign` works the public key out from the seed** rather than taking it from the caller, because a signature made with a public key that does not belong to the seed gives the private key away. That makes a signature cost two multiplications of the base point instead of one. `sig` may be the same address as `msg`.
+- **`verify` is as strict as the RFC.** It is false for a signature whose second half is not below the order of the base point, so one signature cannot be rewritten into another that passes, and for a public key that is not the one spelling of a point: y not below 2^255 - 19, no x on the curve, or x = 0 with the sign bit set. OpenSSL takes the first and the last of those keys; this module does not.
+- **Keys of small order are not refused,** as the RFC does not refuse them: under such a key a signature can pass for many messages. A caller that needs a key to commit to its messages must check the key itself.
+- In `public` and `sign` no branch and no address depends on secret data: the ladder takes the same 256 steps for every scalar and swaps by masks. `verify` works on public data only.
+- Traps: code 4 for a negative length.
+
 ## The full stack
 
 tokencraft owns every layer from the command line to the bytes of the executable: no LLVM, no system assembler and no system linker. There is no IDE and no language server. The one thing kept for editors is a syntax highlighting grammar in `utils/highlight/`; it is outside the toolchain, and no command reads it. Every tool is a subcommand of one `tokencraft` command-line program, and every subcommand is stateless: it reads only the files and standard input it is given, writes only standard output and the files it is told to write, keeps no cache, daemon or config between runs, and gives the same output for the same input. Agents drive it the way they drive any shell tool. The whole project is open source under the MIT License, copyright Mirae Research, at github.com/team-mirae/tokencraft. That repository's Releases page is the official place to download the toolchain: one archive per host holding the single `tokencraft` binary, built and tested by the release workflow when a version tag is pushed. The last column flags where owning a layer has a real cost.
