@@ -8,6 +8,7 @@ mod check;
 mod diag;
 mod interp;
 mod lex;
+mod stdlib;
 mod syntax;
 mod x64;
 
@@ -26,6 +27,10 @@ const USAGE: &str = "(usage
 
 fn load(path: &str) -> Result<(File, syntax::Node), Diag> {
     let bytes = std::fs::read(path).map_err(|e| Diag::new("io", "", 0, format!("cannot read file: {}", e)))?;
+    parse(bytes)
+}
+
+fn parse(bytes: Vec<u8>) -> Result<(File, syntax::Node), Diag> {
     let src = match String::from_utf8(bytes) {
         Ok(s) => s,
         Err(e) => {
@@ -54,11 +59,12 @@ struct Set {
     files: Vec<String>,
     /// One entry per file given, in order.
     loaded: Vec<Loaded>,
+    std_bad: Vec<String>,
 }
 
 impl Set {
     fn load(files: &[String]) -> Set {
-        let mut set = Set { mods: vec![], files: vec![], loaded: vec![] };
+        let mut set = Set { mods: vec![], files: vec![], loaded: vec![], std_bad: vec![] };
         for f in files {
             set.loaded.push(match load(f) {
                 Err(d) => Loaded::Bad(d),
@@ -70,7 +76,25 @@ impl Set {
                 }
             });
         }
+        // the standard library is part of every program, unless a given file has the module's name
+        for (file, src) in stdlib::MODULES {
+            match parse(src.as_bytes().to_vec()) {
+                Ok((File::Module(m), _)) if set.mods.iter().all(|k| k.name != m.name) => {
+                    set.mods.push(m);
+                    set.files.push(file.to_string());
+                }
+                Ok(_) => {}
+                Err(d) => set.std_bad.push(d.render(file)),
+            }
+        }
         set
+    }
+    /// Problems in the built-in library itself, which no file given on the command line answers for.
+    fn std_problems(&self, c: &check::Checked) -> Vec<String> {
+        let given = self.loaded.iter().filter(|l| matches!(l, Loaded::Module(_))).count();
+        let mut out = self.std_bad.clone();
+        out.extend(c.diags.iter().filter(|(m, _)| *m >= given).map(|(m, d)| d.render(&self.files[*m])));
+        out
     }
     fn check(&self) -> check::Checked {
         check::check(&self.mods.iter().collect::<Vec<_>>())
@@ -87,6 +111,7 @@ impl Set {
             }
         }
         out.extend(c.diags.iter().map(|(m, d)| d.render(&self.files[*m])));
+        out.extend(self.std_bad.iter().cloned());
         out
     }
 }
@@ -199,6 +224,10 @@ fn cmd_check(files: &[String]) -> i32 {
         } else {
             status = 1;
         }
+    }
+    for line in set.std_problems(&c) {
+        println!("{}", line);
+        status = 1;
     }
     status
 }

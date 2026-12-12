@@ -285,7 +285,7 @@ There are three tiers, and no exceptions or unwinding:
 
 1. **Compile-time diagnostics,** printed as tokencraft forms with a path and, where possible, a suggested patch.
 2. **Recoverable errors as values.** Core returns an extra status value; Surface has `(result T E)` and `try`.
-3. **Traps.** The process stops, prints one line such as `(trap 2 "index out of bounds" (at @demo.parse/@f/body/3))` on stderr, and exits with status 70. Codes 1 to 99 are reserved (1 division, 2 bounds, 3 float conversion, 4 contract); explicit `trap` uses codes from 100.
+3. **Traps.** The process stops, prints one line such as `(trap 2 "index out of bounds" (at @demo.parse/@f/body/3))` on stderr, and exits with status 70. Codes 1 to 99 are reserved (1 division, 2 bounds, 3 float conversion, 4 contract, 5 memory); explicit `trap` uses codes from 100. The standard library is the one exception: a module named under `@std.` may raise 2, 4 and 5 itself, because it is where bounds, contracts and memory are implemented until the compiler does it.
 
 ### Contracts and examples
 
@@ -359,6 +359,28 @@ Block parameters become parallel moves in each predecessor, with critical edges 
 - **The executable** is an ELF file loaded at 0x400000 with no section headers: one read-and-execute segment holding the headers, the code and the trap lines, one read-and-write segment holding the `data` items, and a stack that is not executable. `_start` calls `@main` and exits with its result; `@rt.write` and `tokencraft_rt_trap` are the only other code the program did not write itself.
 - **Not built yet:** `extern` items and Surface functions are refused with `unsupported`, and a module without `@main` with `no_main`. There is no optimiser.
 
+## The standard library
+
+The library is written in tokencraft, lives in the repository's `std/` folder, and is carried inside the `tokencraft` command, so a release stays one file and `(use @std.arena)` needs no path. Its modules are part of every program; a file given on the command line with the same module name takes the place of the built-in one. Like any module, it costs nothing in a build unless `@main` reaches it.
+
+There are no generics (decision 3), so library routines take sizes as values and elements by pointer, and they are `!raw`.
+
+### `@std.arena`
+
+Heap memory in tokencraft comes from arenas. An arena is the address of its header; it takes memory from `@rt.pages` in chunks and hands it out by moving a pointer. Nothing is freed one piece at a time.
+
+| Function | Signature | Behaviour |
+| --- | --- | --- |
+| `@std.arena.new` | `(params %first i64) (rets ptr) (eff !alloc !raw !trap)` | A new arena whose first chunk holds at least `first` bytes |
+| `@std.arena.alloc` | `(params %a ptr %size i64 %align i64) (rets ptr) (eff !alloc !raw !trap)` | The address of `size` zero-filled bytes, a multiple of `align`, which is a power of two |
+| `@std.arena.mark` | `(params %a ptr) (rets ptr) (eff !raw)` | The arena's position now |
+| `@std.arena.reset` | `(params %a ptr %mark ptr) (rets) (eff !raw !trap)` | Gives back everything allocated since `mark` was taken |
+
+- Memory from `alloc` is always zero, also when it was given back by a `reset` and is used again.
+- When a chunk is full the arena moves to the next one, asking `@rt.pages` for a new chunk twice the size of the last, up to 64 MiB, or as large as one allocation needs. After a `reset` the chunks it already has are used again before any new one is made.
+- An address allocated after a mark is dead once the arena is reset to that mark. Using it afterwards is a `!raw` error that neither the interpreter nor a binary can detect, because the memory is still the arena's.
+- Traps: code 4 for a negative size, an `align` that is not a power of two, or a mark that is not from this arena; code 5, `"out of memory"`, when `@rt.pages` returns address 0.
+
 ## The full stack
 
 tokencraft owns every layer from the command line to the bytes of the executable: no LLVM, no system assembler and no system linker. There is no IDE, editor kit or language server. Every tool is a subcommand of one `tokencraft` command-line program, and every subcommand is stateless: it reads only the files and standard input it is given, writes only standard output and the files it is told to write, keeps no cache, daemon or config between runs, and gives the same output for the same input. Agents drive it the way they drive any shell tool. The whole project is open source under the MIT License, copyright Mirae Research (미래 리서치), at github.com/team-mirae/tokencraft. That repository's Releases page is the official place to download the toolchain: one archive per host holding the single `tokencraft` binary, built and tested by the release workflow when a version tag is pushed. The last column flags where owning a layer has a real cost.
@@ -374,8 +396,8 @@ tokencraft owns every layer from the command line to the bytes of the executable
 | Code generator | Part of `tokencraft build`: instruction selection and linear-scan register allocation for x86-64 and AArch64 | Moderate |
 | Assembler | Part of `tokencraft build`: encodes instructions to bytes directly; an option prints the assembly as a listing beside the binary | x86-64 encoding is irregular, so it starts with the subset Core uses; AArch64 is regular |
 | Object writer and linker | Part of `tokencraft build`: writes ELF executables on Linux and Mach-O executables on macOS, and links tokencraft modules itself | Calling C through `extern` means reading system object files, archives and shared libraries and writing dynamic-linking tables; macOS on Apple silicon runs only signed executables, so the writer must also produce an ad-hoc code signature |
-| Runtime and OS boundary | Process entry, trap handler, arena allocator and I/O (`@rt.write` first), all in tokencraft | Linux keeps a stable system-call interface, so Linux binaries can skip libc entirely; macOS does not, so macOS binaries must load libSystem dynamically |
-| Standard library | `@std.*`, written in tokencraft | Grows with use |
+| Runtime and OS boundary | Process entry, trap handler, memory (`@rt.pages`) and I/O (`@rt.write`); the arena allocator is library code on top | Linux keeps a stable system-call interface, so Linux binaries can skip libc entirely; macOS does not, so macOS binaries must load libSystem dynamically |
+| Standard library | `@std.*`, written in tokencraft and carried inside the command (`@std.arena` first) | Grows with use |
 | Debug information | Paths in every trap first; DWARF line tables later so existing debuggers can step through code; no debugger of our own | DWARF is large |
 | Packages | Modules addressed by content hash; `tokencraft fetch` downloads one by hash only when asked, and every other command stays offline | Needs a hosting decision later |
 | Statelessness | No build cache, daemon or config file anywhere in the stack | Every build is a full rebuild unless the caller passes earlier outputs back in, keyed by item hash; for large programs that is the price of having no hidden state |

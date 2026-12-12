@@ -1079,7 +1079,11 @@ fn functions(
 
 type Refs = (Vec<CBlock>, Vec<usize>, Vec<usize>, Vec<usize>, Vec<usize>);
 
+/// Reserved trap codes the standard library raises itself: bounds, contract and memory.
+const STD_TRAPS: [i128; 3] = [2, 4, 5];
+
 fn check_fn(p: &Program, m: usize, f: &FnItem, blocks: &[Block], fpath: &str) -> Result<Refs, Diag> {
+    let in_std = p.mods[m].name == "std" || p.mods[m].name.starts_with("std.");
     for a in &f.attrs {
         if let Attr::Pre(l) | Attr::Post(l) = a {
             return Err(Diag::new(
@@ -1235,7 +1239,7 @@ fn check_fn(p: &Program, m: usize, f: &FnItem, blocks: &[Block], fpath: &str) ->
                 CTerm::Tail(c, cx.args(&ft, vs, &format!("@{}", g)).map_err(d)?)
             }
             Term::Trap(code, msg) => {
-                if *code < 100 || *code > i32::MAX as i128 {
+                if (*code < 100 || *code > i32::MAX as i128) && !(in_std && STD_TRAPS.contains(code)) {
                     return Err(d((
                         "bad_operand",
                         "an explicit (trap uses codes from 100; 1 to 99 are reserved".into(),

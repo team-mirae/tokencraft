@@ -1,0 +1,5 @@
+//! The standard library, written in tokencraft and carried inside the command, so a release is
+//! one file and `(use @std.arena)` needs no path. A file given on the command line with the same
+//! module name takes the place of the built-in one.
+
+pub const MODULES: &[(&str, &str)] = &[("std/arena.tc", include_str!("../std/arena.tc"))];

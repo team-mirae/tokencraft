@@ -13,7 +13,7 @@ for f in examples/core.tc examples/milestone.tc tests/*.tc tests/link/*.tc; do
 done
 
 # 2. files that must check cleanly, including Surface and patches
-if out=$("$T" check examples/*.tc tests/*.tc tests/link/*.tc); then say "ok   check examples and tests"; else say "FAIL check"; say "$out"; fail=1; fi
+if out=$("$T" check examples/*.tc tests/*.tc tests/link/*.tc std/*.tc); then say "ok   check examples and tests"; else say "FAIL check"; say "$out"; fail=1; fi
 
 # 3. files the checker must reject, with the code named on their first line
 for f in tests/reject/*.tc tests/link/reject/*.tc; do
@@ -61,6 +61,6 @@ done
 rm -rf "$tmp"
 
 # 7. the lexer is line-local: lexing the file whole or line by line is the same (S2) and the reference recognizer agrees
-python3 reference/tokencraft.py examples/*.tc tests/*.tc tests/run/*.tc tests/build/*.tc tests/link/*.tc tests/link/reject/*.tc > /dev/null || { say "FAIL reference recognizer"; fail=1; }
+python3 reference/tokencraft.py examples/*.tc tests/*.tc tests/run/*.tc tests/build/*.tc tests/link/*.tc tests/link/reject/*.tc std/*.tc > /dev/null || { say "FAIL reference recognizer"; fail=1; }
 
 exit $fail
