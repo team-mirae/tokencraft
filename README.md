@@ -23,6 +23,8 @@ An agent-first programming language from Mirae Research. Agents write it, read i
 
 Compile one tokencraft program for amd64 and arm64 (Linux ELF, static, raw system calls) with tokencraft's own toolchain, run both natively in CI against the interpreter's output, and show both builds on the tokencraft product page, a Vercel project in `web/`. See [First milestone](docs/spec.md#first-milestone) in the spec.
 
+Where it stands: both backends are built, and every CI run compiles [`examples/milestone.tc`](examples/milestone.tc) for both targets on amd64 and arm64 machines, checks that the two machines emit the same bytes, runs each binary on its own architecture against the interpreter, and assembles the product page as the `site` artifact. The page is not published yet.
+
 ## In this repository
 
 | Path | What it is |
@@ -32,6 +34,7 @@ Compile one tokencraft program for amd64 and arm64 (Linux ELF, static, raw syste
 | [`tests/`](tests/) | Edge cases of every Core operation, of the runtime and of the calling convention, programs that must be rejected with a named diagnostic, programs for `tokencraft run` with their exit status, the test runner, and `native.py`, which runs every example as a native binary and compares it with the interpreter. |
 | [`reference/tokencraft.py`](reference/tokencraft.py) | A reference recognizer for the lexical and syntactic grammar, in Python 3 with no dependencies. |
 | [`examples/`](examples/) | A Core module, the milestone program (`milestone.tc`, which prints factorials through `@rt.write`), a Surface module and a patch, all accepted by the recognizer. |
+| [`web/`](web/) | The product page: a template and `assemble.py`, which CI runs to fill it with the milestone program's source, both listings, both binaries and what each printed on its own machine. |
 | [`assets/`](assets/) | The tokencraft mark, lockups, wordmarks and app icons (SVG). |
 
 ## Use it

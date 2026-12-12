@@ -73,3 +73,19 @@ jobs:
         run: |
           diff built-on-amd64/output-amd64.txt built-on-arm64/output-arm64.txt
           diff built-on-amd64/status-amd64.txt built-on-arm64/status-arm64.txt
+
+  site:
+    needs: same-on-both
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+      - name: Assemble the product page from what the runners produced
+        run: >
+          python3 web/assemble.py --amd64 built-on-amd64 --arm64 built-on-arm64 --out site
+          --commit ${{ github.sha }}
+          --run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: site/
