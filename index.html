@@ -51,6 +51,12 @@ pre .k { font-weight: 700; }
 pre .a { color: var(--muted); }
 pre .h { color: var(--muted); }
 pre .l { font-weight: 700; color: var(--accent); }
+/* tokencraft source, classified by utils/highlight: one accent, the rest in weight and grey */
+pre .tc-c { color: var(--muted); font-style: italic; }
+pre .tc-p, pre .tc-s { color: var(--muted); }
+pre .tc-k, pre .tc-def { font-weight: 700; }
+pre .tc-kc, pre .tc-lb, pre .tc-e { color: var(--accent); }
+pre .tc-x { background: var(--accent-soft); }
 .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
 .pane h3 { font-size: 15px; margin: 0 0 8px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .pane h3 span { font-weight: 400; color: var(--muted); font-size: 13px; }
@@ -89,7 +95,7 @@ footer { color: var(--muted); font-size: 14px; padding-top: 28px; padding-bottom
   <h1>One program, compiled for two machines by <em>its own toolchain</em>.</h1>
   <p class="lede">tokencraft is an agent-first programming language from Mirae Research. Agents write it, read it and patch it, and it owns its stack from the command line to the bytes of the executable.</p>
   <p class="note">This page shows the first milestone. One Core program, <code>examples/milestone.tc</code>, is compiled to x86-64 and to AArch64 by tokencraft&rsquo;s own code generators, instruction encoders and ELF writer, with no LLVM, no assembler, no linker and no libc. Each binary then runs on a machine of its own architecture and must print exactly what the reference interpreter prints.</p>
-  <p class="stamp">Everything below was produced by continuous integration at commit <a class="mono" href="https://github.com/team-mirae/tokencraft/commit/3e2654e2329c2f38698c1d6362b57d1d7926c3b7">3e2654e</a> (<a href="https://github.com/team-mirae/tokencraft/actions/runs/48984479497">run</a>). The page only displays it.</p>
+  <p class="stamp">Everything below was produced by continuous integration at commit <a class="mono" href="https://github.com/team-mirae/tokencraft/commit/80fb0a97e9f9e0d4f3bc724f3f34f8c00e45bdc2">80fb0a9</a> (<a href="https://github.com/team-mirae/tokencraft/actions/runs/48985052987">run</a>). The page only displays it.</p>
 
   <h2>The binaries</h2>
   <p class="note">Both are static Linux executables that make raw system calls. Each was built twice, once on an amd64 machine and once on an arm64 machine, and the two builds are the same bytes.</p>
@@ -110,89 +116,89 @@ footer { color: var(--muted); font-size: 14px; padding-top: 28px; padding-bottom
 
   <h2>The source</h2>
   <p class="note">Core is typed SSA with block parameters: every block names all it uses in its own <code>in</code> list, every name carries a sigil, and each function declares its effects. The <code>example</code> items are run as tests. <a href="milestone.tc">milestone.tc</a>, 83 lines.</p>
-  <pre class="tall"><span class="c">;; the first milestone program: prints n! for n from 1 to the number in @last</span>
-<span class="k">(module</span> @demo.milestone
-  (lang 0)
-  <span class="k">(data</span> @last 8 (word i64 20))
-  <span class="k">(data</span> @bang 1 (bytes &quot;! = &quot;))
-  <span class="k">(data</span> @newline 1 (bytes &quot;\n&quot;))
-  <span class="k">(fn</span> @fact (params %n i64) (rets i64) (eff)
-    (doc &quot;n factorial, wrapping modulo 2^64. Exact up to n = 20.&quot;)
-    <span class="k">(block</span> ^entry (in %n i64)
-      (br ^loop %n 1)
-    )
-    <span class="k">(block</span> ^loop (in %n i64 %acc i64)
-      (let %done (le_u i64 %n 1))
-      (cbr %done (to ^exit %acc) (to ^step %n %acc))
-    )
-    <span class="k">(block</span> ^step (in %n i64 %acc i64)
-      (let %acc2 (mul i64 %acc %n))
-      (let %n2 (sub i64 %n 1))
-      (br ^loop %n2 %acc2)
-    )
-    <span class="k">(block</span> ^exit (in %r i64)
-      (ret %r)
-    )
-  )
-  <span class="k">(fn</span> @put_u64 (params %x i64) (rets) (eff !io !raw !trap)
-    (doc &quot;Write x to standard output as an unsigned decimal number.&quot;)
-    <span class="k">(block</span> ^entry (in %x i64)
-<span class="c">      ;; 2^64 - 1 has 20 digits; the digits are stored from the end of the buffer backwards</span>
-      (let %buf (stack 24 1))
-      (let %end (ptradd %buf 24))
-      (br ^digit %x %end %end)
-    )
-    <span class="k">(block</span> ^digit (in %x i64 %p ptr %end ptr)
-      (let %q (div_u i64 %x 10))
-      (let %r (rem_u i64 %x 10))
-      (let %c (add i64 %r 48))
-      (let %b (trunc i64 i8 %c))
-      (let %p2 (ptradd %p -1))
-      (do (store i8 %p2 %b))
-      (let %more (ne i64 %q 0))
-      (cbr %more (to ^digit %q %p2 %end) (to ^emit %p2 %end))
-    )
-    <span class="k">(block</span> ^emit (in %p ptr %end ptr)
-      (let %a (ptrtoint %p))
-      (let %z (ptrtoint %end))
-      (let %n (sub i64 %z %a))
-      (do (call @rt.write 1 %p %n))
-      (ret)
-    )
-  )
-  <span class="k">(fn</span> @main (params) (rets i32) (eff !io !raw !trap)
-    <span class="k">(block</span> ^entry (in)
-      (let %lp (addr @last))
-      (let %last (load i64 %lp))
-      (br ^line 1 %last)
-    )
-    <span class="k">(block</span> ^line (in %n i64 %last i64)
-      (let %over (gt_u i64 %n %last))
-      (cbr %over (to ^done) (to ^print %n %last))
-    )
-    <span class="k">(block</span> ^print (in %n i64 %last i64)
-      (let %f (call @fact %n))
-      (do (call @put_u64 %n))
-      (let %bang (addr @bang))
-      (do (call @rt.write 1 %bang 4))
-      (do (call @put_u64 %f))
-      (let %nl (addr @newline))
-      (do (call @rt.write 1 %nl 1))
-      (let %n2 (add i64 %n 1))
-      (br ^line %n2 %last)
-    )
-    <span class="k">(block</span> ^done (in)
-      (ret 0)
-    )
-  )
-  <span class="k">(example</span> @fact (args 0) (expect 1))
-  <span class="k">(example</span> @fact (args 5) (expect 120))
-  <span class="k">(example</span> @fact (args 20) (expect 2432902008176640000))
-  <span class="k">(example</span> @put_u64 (args 0) (expect) (stdout &quot;0&quot;))
-  <span class="k">(example</span> @put_u64 (args 1234567890) (expect) (stdout &quot;1234567890&quot;))
-  <span class="k">(example</span> @put_u64 (args -1) (expect) (stdout &quot;18446744073709551615&quot;))
-  <span class="k">(example</span> @main (args) (expect 0) (stdout &quot;1! = 1\n2! = 2\n3! = 6\n4! = 24\n5! = 120\n6! = 720\n7! = 5040\n8! = 40320\n9! = 362880\n10! = 3628800\n11! = 39916800\n12! = 479001600\n13! = 6227020800\n14! = 87178291200\n15! = 1307674368000\n16! = 20922789888000\n17! = 355687428096000\n18! = 6402373705728000\n19! = 121645100408832000\n20! = 2432902008176640000\n&quot;))
-)</pre>
+  <pre class="tall"><span class="tc-c">;; the first milestone program: prints n! for n from 1 to the number in @last</span>
+<span class="tc-p">(</span><span class="tc-k">module</span> <span class="tc-def">@demo.milestone</span>
+  <span class="tc-p">(</span><span class="tc-ko">lang</span> <span class="tc-n">0</span><span class="tc-p">)</span>
+  <span class="tc-p">(</span><span class="tc-k">data</span> <span class="tc-g">@last</span> <span class="tc-n">8</span> <span class="tc-p">(</span><span class="tc-ko">word</span> <span class="tc-t">i64</span> <span class="tc-n">20</span><span class="tc-p">)</span><span class="tc-p">)</span>
+  <span class="tc-p">(</span><span class="tc-k">data</span> <span class="tc-g">@bang</span> <span class="tc-n">1</span> <span class="tc-p">(</span><span class="tc-ko">bytes</span> <span class="tc-s">&quot;</span><span class="tc-s">! = </span><span class="tc-s">&quot;</span><span class="tc-p">)</span><span class="tc-p">)</span>
+  <span class="tc-p">(</span><span class="tc-k">data</span> <span class="tc-g">@newline</span> <span class="tc-n">1</span> <span class="tc-p">(</span><span class="tc-ko">bytes</span> <span class="tc-s">&quot;</span><span class="tc-e">\n</span><span class="tc-s">&quot;</span><span class="tc-p">)</span><span class="tc-p">)</span>
+  <span class="tc-p">(</span><span class="tc-k">fn</span> <span class="tc-def">@fact</span> <span class="tc-p">(</span><span class="tc-ko">params</span> <span class="tc-v">%n</span> <span class="tc-t">i64</span><span class="tc-p">)</span> <span class="tc-p">(</span><span class="tc-ko">rets</span> <span class="tc-t">i64</span><span class="tc-p">)</span> <span class="tc-p">(</span><span class="tc-ko">eff</span><span class="tc-p">)</span>
+    <span class="tc-p">(</span><span class="tc-ko">doc</span> <span class="tc-s">&quot;</span><span class="tc-s">n factorial, wrapping modulo 2^64. Exact up to n = 20.</span><span class="tc-s">&quot;</span><span class="tc-p">)</span>
+    <span class="tc-p">(</span><span class="tc-k">block</span> <span class="tc-lb">^entry</span> <span class="tc-p">(</span><span class="tc-ko">in</span> <span class="tc-v">%n</span> <span class="tc-t">i64</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-kc">br</span> <span class="tc-lb">^loop</span> <span class="tc-v">%n</span> <span class="tc-n">1</span><span class="tc-p">)</span>
+    <span class="tc-p">)</span>
+    <span class="tc-p">(</span><span class="tc-k">block</span> <span class="tc-lb">^loop</span> <span class="tc-p">(</span><span class="tc-ko">in</span> <span class="tc-v">%n</span> <span class="tc-t">i64</span> <span class="tc-v">%acc</span> <span class="tc-t">i64</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">let</span> <span class="tc-v">%done</span> <span class="tc-p">(</span><span class="tc-op">le_u</span> <span class="tc-t">i64</span> <span class="tc-v">%n</span> <span class="tc-n">1</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-kc">cbr</span> <span class="tc-v">%done</span> <span class="tc-p">(</span><span class="tc-kc">to</span> <span class="tc-lb">^exit</span> <span class="tc-v">%acc</span><span class="tc-p">)</span> <span class="tc-p">(</span><span class="tc-kc">to</span> <span class="tc-lb">^step</span> <span class="tc-v">%n</span> <span class="tc-v">%acc</span><span class="tc-p">)</span><span class="tc-p">)</span>
+    <span class="tc-p">)</span>
+    <span class="tc-p">(</span><span class="tc-k">block</span> <span class="tc-lb">^step</span> <span class="tc-p">(</span><span class="tc-ko">in</span> <span class="tc-v">%n</span> <span class="tc-t">i64</span> <span class="tc-v">%acc</span> <span class="tc-t">i64</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">let</span> <span class="tc-v">%acc2</span> <span class="tc-p">(</span><span class="tc-op">mul</span> <span class="tc-t">i64</span> <span class="tc-v">%acc</span> <span class="tc-v">%n</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">let</span> <span class="tc-v">%n2</span> <span class="tc-p">(</span><span class="tc-op">sub</span> <span class="tc-t">i64</span> <span class="tc-v">%n</span> <span class="tc-n">1</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-kc">br</span> <span class="tc-lb">^loop</span> <span class="tc-v">%n2</span> <span class="tc-v">%acc2</span><span class="tc-p">)</span>
+    <span class="tc-p">)</span>
+    <span class="tc-p">(</span><span class="tc-k">block</span> <span class="tc-lb">^exit</span> <span class="tc-p">(</span><span class="tc-ko">in</span> <span class="tc-v">%r</span> <span class="tc-t">i64</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-kc">ret</span> <span class="tc-v">%r</span><span class="tc-p">)</span>
+    <span class="tc-p">)</span>
+  <span class="tc-p">)</span>
+  <span class="tc-p">(</span><span class="tc-k">fn</span> <span class="tc-def">@put_u64</span> <span class="tc-p">(</span><span class="tc-ko">params</span> <span class="tc-v">%x</span> <span class="tc-t">i64</span><span class="tc-p">)</span> <span class="tc-p">(</span><span class="tc-ko">rets</span><span class="tc-p">)</span> <span class="tc-p">(</span><span class="tc-ko">eff</span> <span class="tc-ef">!io</span> <span class="tc-ef">!raw</span> <span class="tc-ef">!trap</span><span class="tc-p">)</span>
+    <span class="tc-p">(</span><span class="tc-ko">doc</span> <span class="tc-s">&quot;</span><span class="tc-s">Write x to standard output as an unsigned decimal number.</span><span class="tc-s">&quot;</span><span class="tc-p">)</span>
+    <span class="tc-p">(</span><span class="tc-k">block</span> <span class="tc-lb">^entry</span> <span class="tc-p">(</span><span class="tc-ko">in</span> <span class="tc-v">%x</span> <span class="tc-t">i64</span><span class="tc-p">)</span>
+<span class="tc-c">      ;; 2^64 - 1 has 20 digits; the digits are stored from the end of the buffer backwards</span>
+      <span class="tc-p">(</span><span class="tc-ko">let</span> <span class="tc-v">%buf</span> <span class="tc-p">(</span><span class="tc-op">stack</span> <span class="tc-n">24</span> <span class="tc-n">1</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">let</span> <span class="tc-v">%end</span> <span class="tc-p">(</span><span class="tc-op">ptradd</span> <span class="tc-v">%buf</span> <span class="tc-n">24</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-kc">br</span> <span class="tc-lb">^digit</span> <span class="tc-v">%x</span> <span class="tc-v">%end</span> <span class="tc-v">%end</span><span class="tc-p">)</span>
+    <span class="tc-p">)</span>
+    <span class="tc-p">(</span><span class="tc-k">block</span> <span class="tc-lb">^digit</span> <span class="tc-p">(</span><span class="tc-ko">in</span> <span class="tc-v">%x</span> <span class="tc-t">i64</span> <span class="tc-v">%p</span> <span class="tc-t">ptr</span> <span class="tc-v">%end</span> <span class="tc-t">ptr</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">let</span> <span class="tc-v">%q</span> <span class="tc-p">(</span><span class="tc-op">div_u</span> <span class="tc-t">i64</span> <span class="tc-v">%x</span> <span class="tc-n">10</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">let</span> <span class="tc-v">%r</span> <span class="tc-p">(</span><span class="tc-op">rem_u</span> <span class="tc-t">i64</span> <span class="tc-v">%x</span> <span class="tc-n">10</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">let</span> <span class="tc-v">%c</span> <span class="tc-p">(</span><span class="tc-op">add</span> <span class="tc-t">i64</span> <span class="tc-v">%r</span> <span class="tc-n">48</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">let</span> <span class="tc-v">%b</span> <span class="tc-p">(</span><span class="tc-op">trunc</span> <span class="tc-t">i64</span> <span class="tc-t">i8</span> <span class="tc-v">%c</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">let</span> <span class="tc-v">%p2</span> <span class="tc-p">(</span><span class="tc-op">ptradd</span> <span class="tc-v">%p</span> <span class="tc-n">-1</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">do</span> <span class="tc-p">(</span><span class="tc-op">store</span> <span class="tc-t">i8</span> <span class="tc-v">%p2</span> <span class="tc-v">%b</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">let</span> <span class="tc-v">%more</span> <span class="tc-p">(</span><span class="tc-op">ne</span> <span class="tc-t">i64</span> <span class="tc-v">%q</span> <span class="tc-n">0</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-kc">cbr</span> <span class="tc-v">%more</span> <span class="tc-p">(</span><span class="tc-kc">to</span> <span class="tc-lb">^digit</span> <span class="tc-v">%q</span> <span class="tc-v">%p2</span> <span class="tc-v">%end</span><span class="tc-p">)</span> <span class="tc-p">(</span><span class="tc-kc">to</span> <span class="tc-lb">^emit</span> <span class="tc-v">%p2</span> <span class="tc-v">%end</span><span class="tc-p">)</span><span class="tc-p">)</span>
+    <span class="tc-p">)</span>
+    <span class="tc-p">(</span><span class="tc-k">block</span> <span class="tc-lb">^emit</span> <span class="tc-p">(</span><span class="tc-ko">in</span> <span class="tc-v">%p</span> <span class="tc-t">ptr</span> <span class="tc-v">%end</span> <span class="tc-t">ptr</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">let</span> <span class="tc-v">%a</span> <span class="tc-p">(</span><span class="tc-op">ptrtoint</span> <span class="tc-v">%p</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">let</span> <span class="tc-v">%z</span> <span class="tc-p">(</span><span class="tc-op">ptrtoint</span> <span class="tc-v">%end</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">let</span> <span class="tc-v">%n</span> <span class="tc-p">(</span><span class="tc-op">sub</span> <span class="tc-t">i64</span> <span class="tc-v">%z</span> <span class="tc-v">%a</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">do</span> <span class="tc-p">(</span><span class="tc-op">call</span> <span class="tc-lib">@rt.write</span> <span class="tc-n">1</span> <span class="tc-v">%p</span> <span class="tc-v">%n</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-kc">ret</span><span class="tc-p">)</span>
+    <span class="tc-p">)</span>
+  <span class="tc-p">)</span>
+  <span class="tc-p">(</span><span class="tc-k">fn</span> <span class="tc-def">@main</span> <span class="tc-p">(</span><span class="tc-ko">params</span><span class="tc-p">)</span> <span class="tc-p">(</span><span class="tc-ko">rets</span> <span class="tc-t">i32</span><span class="tc-p">)</span> <span class="tc-p">(</span><span class="tc-ko">eff</span> <span class="tc-ef">!io</span> <span class="tc-ef">!raw</span> <span class="tc-ef">!trap</span><span class="tc-p">)</span>
+    <span class="tc-p">(</span><span class="tc-k">block</span> <span class="tc-lb">^entry</span> <span class="tc-p">(</span><span class="tc-ko">in</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">let</span> <span class="tc-v">%lp</span> <span class="tc-p">(</span><span class="tc-op">addr</span> <span class="tc-g">@last</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">let</span> <span class="tc-v">%last</span> <span class="tc-p">(</span><span class="tc-op">load</span> <span class="tc-t">i64</span> <span class="tc-v">%lp</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-kc">br</span> <span class="tc-lb">^line</span> <span class="tc-n">1</span> <span class="tc-v">%last</span><span class="tc-p">)</span>
+    <span class="tc-p">)</span>
+    <span class="tc-p">(</span><span class="tc-k">block</span> <span class="tc-lb">^line</span> <span class="tc-p">(</span><span class="tc-ko">in</span> <span class="tc-v">%n</span> <span class="tc-t">i64</span> <span class="tc-v">%last</span> <span class="tc-t">i64</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">let</span> <span class="tc-v">%over</span> <span class="tc-p">(</span><span class="tc-op">gt_u</span> <span class="tc-t">i64</span> <span class="tc-v">%n</span> <span class="tc-v">%last</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-kc">cbr</span> <span class="tc-v">%over</span> <span class="tc-p">(</span><span class="tc-kc">to</span> <span class="tc-lb">^done</span><span class="tc-p">)</span> <span class="tc-p">(</span><span class="tc-kc">to</span> <span class="tc-lb">^print</span> <span class="tc-v">%n</span> <span class="tc-v">%last</span><span class="tc-p">)</span><span class="tc-p">)</span>
+    <span class="tc-p">)</span>
+    <span class="tc-p">(</span><span class="tc-k">block</span> <span class="tc-lb">^print</span> <span class="tc-p">(</span><span class="tc-ko">in</span> <span class="tc-v">%n</span> <span class="tc-t">i64</span> <span class="tc-v">%last</span> <span class="tc-t">i64</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">let</span> <span class="tc-v">%f</span> <span class="tc-p">(</span><span class="tc-op">call</span> <span class="tc-g">@fact</span> <span class="tc-v">%n</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">do</span> <span class="tc-p">(</span><span class="tc-op">call</span> <span class="tc-g">@put_u64</span> <span class="tc-v">%n</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">let</span> <span class="tc-v">%bang</span> <span class="tc-p">(</span><span class="tc-op">addr</span> <span class="tc-g">@bang</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">do</span> <span class="tc-p">(</span><span class="tc-op">call</span> <span class="tc-lib">@rt.write</span> <span class="tc-n">1</span> <span class="tc-v">%bang</span> <span class="tc-n">4</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">do</span> <span class="tc-p">(</span><span class="tc-op">call</span> <span class="tc-g">@put_u64</span> <span class="tc-v">%f</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">let</span> <span class="tc-v">%nl</span> <span class="tc-p">(</span><span class="tc-op">addr</span> <span class="tc-g">@newline</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">do</span> <span class="tc-p">(</span><span class="tc-op">call</span> <span class="tc-lib">@rt.write</span> <span class="tc-n">1</span> <span class="tc-v">%nl</span> <span class="tc-n">1</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-ko">let</span> <span class="tc-v">%n2</span> <span class="tc-p">(</span><span class="tc-op">add</span> <span class="tc-t">i64</span> <span class="tc-v">%n</span> <span class="tc-n">1</span><span class="tc-p">)</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-kc">br</span> <span class="tc-lb">^line</span> <span class="tc-v">%n2</span> <span class="tc-v">%last</span><span class="tc-p">)</span>
+    <span class="tc-p">)</span>
+    <span class="tc-p">(</span><span class="tc-k">block</span> <span class="tc-lb">^done</span> <span class="tc-p">(</span><span class="tc-ko">in</span><span class="tc-p">)</span>
+      <span class="tc-p">(</span><span class="tc-kc">ret</span> <span class="tc-n">0</span><span class="tc-p">)</span>
+    <span class="tc-p">)</span>
+  <span class="tc-p">)</span>
+  <span class="tc-p">(</span><span class="tc-k">example</span> <span class="tc-g">@fact</span> <span class="tc-p">(</span><span class="tc-ko">args</span> <span class="tc-n">0</span><span class="tc-p">)</span> <span class="tc-p">(</span><span class="tc-ko">expect</span> <span class="tc-n">1</span><span class="tc-p">)</span><span class="tc-p">)</span>
+  <span class="tc-p">(</span><span class="tc-k">example</span> <span class="tc-g">@fact</span> <span class="tc-p">(</span><span class="tc-ko">args</span> <span class="tc-n">5</span><span class="tc-p">)</span> <span class="tc-p">(</span><span class="tc-ko">expect</span> <span class="tc-n">120</span><span class="tc-p">)</span><span class="tc-p">)</span>
+  <span class="tc-p">(</span><span class="tc-k">example</span> <span class="tc-g">@fact</span> <span class="tc-p">(</span><span class="tc-ko">args</span> <span class="tc-n">20</span><span class="tc-p">)</span> <span class="tc-p">(</span><span class="tc-ko">expect</span> <span class="tc-n">2432902008176640000</span><span class="tc-p">)</span><span class="tc-p">)</span>
+  <span class="tc-p">(</span><span class="tc-k">example</span> <span class="tc-g">@put_u64</span> <span class="tc-p">(</span><span class="tc-ko">args</span> <span class="tc-n">0</span><span class="tc-p">)</span> <span class="tc-p">(</span><span class="tc-ko">expect</span><span class="tc-p">)</span> <span class="tc-p">(</span><span class="tc-ko">stdout</span> <span class="tc-s">&quot;</span><span class="tc-s">0</span><span class="tc-s">&quot;</span><span class="tc-p">)</span><span class="tc-p">)</span>
+  <span class="tc-p">(</span><span class="tc-k">example</span> <span class="tc-g">@put_u64</span> <span class="tc-p">(</span><span class="tc-ko">args</span> <span class="tc-n">1234567890</span><span class="tc-p">)</span> <span class="tc-p">(</span><span class="tc-ko">expect</span><span class="tc-p">)</span> <span class="tc-p">(</span><span class="tc-ko">stdout</span> <span class="tc-s">&quot;</span><span class="tc-s">1234567890</span><span class="tc-s">&quot;</span><span class="tc-p">)</span><span class="tc-p">)</span>
+  <span class="tc-p">(</span><span class="tc-k">example</span> <span class="tc-g">@put_u64</span> <span class="tc-p">(</span><span class="tc-ko">args</span> <span class="tc-n">-1</span><span class="tc-p">)</span> <span class="tc-p">(</span><span class="tc-ko">expect</span><span class="tc-p">)</span> <span class="tc-p">(</span><span class="tc-ko">stdout</span> <span class="tc-s">&quot;</span><span class="tc-s">18446744073709551615</span><span class="tc-s">&quot;</span><span class="tc-p">)</span><span class="tc-p">)</span>
+  <span class="tc-p">(</span><span class="tc-k">example</span> <span class="tc-g">@main</span> <span class="tc-p">(</span><span class="tc-ko">args</span><span class="tc-p">)</span> <span class="tc-p">(</span><span class="tc-ko">expect</span> <span class="tc-n">0</span><span class="tc-p">)</span> <span class="tc-p">(</span><span class="tc-ko">stdout</span> <span class="tc-s">&quot;</span><span class="tc-s">1! = 1</span><span class="tc-e">\n</span><span class="tc-s">2! = 2</span><span class="tc-e">\n</span><span class="tc-s">3! = 6</span><span class="tc-e">\n</span><span class="tc-s">4! = 24</span><span class="tc-e">\n</span><span class="tc-s">5! = 120</span><span class="tc-e">\n</span><span class="tc-s">6! = 720</span><span class="tc-e">\n</span><span class="tc-s">7! = 5040</span><span class="tc-e">\n</span><span class="tc-s">8! = 40320</span><span class="tc-e">\n</span><span class="tc-s">9! = 362880</span><span class="tc-e">\n</span><span class="tc-s">10! = 3628800</span><span class="tc-e">\n</span><span class="tc-s">11! = 39916800</span><span class="tc-e">\n</span><span class="tc-s">12! = 479001600</span><span class="tc-e">\n</span><span class="tc-s">13! = 6227020800</span><span class="tc-e">\n</span><span class="tc-s">14! = 87178291200</span><span class="tc-e">\n</span><span class="tc-s">15! = 1307674368000</span><span class="tc-e">\n</span><span class="tc-s">16! = 20922789888000</span><span class="tc-e">\n</span><span class="tc-s">17! = 355687428096000</span><span class="tc-e">\n</span><span class="tc-s">18! = 6402373705728000</span><span class="tc-e">\n</span><span class="tc-s">19! = 121645100408832000</span><span class="tc-e">\n</span><span class="tc-s">20! = 2432902008176640000</span><span class="tc-e">\n</span><span class="tc-s">&quot;</span><span class="tc-p">)</span><span class="tc-p">)</span>
+<span class="tc-p">)</span></pre>
 
   <h2>The machine code</h2>
   <p class="note">The listing tokencraft writes beside each binary: address, bytes, instruction, and above each group the path of the Core instruction it came from. Every value lives in a frame slot for now; register allocation and an optimiser come later.</p>
@@ -1009,7 +1015,7 @@ footer { color: var(--muted); font-size: 14px; padding-top: 28px; padding-bottom
   </div>
 </main>
 <footer>
-  tokencraft is open source under the <a href="https://github.com/team-mirae/tokencraft/blob/main/LICENSE">MIT License</a>. &copy; 2026 Mirae Research (미래 리서치).
+  tokencraft is open source under the <a href="https://github.com/team-mirae/tokencraft/blob/main/LICENSE">MIT License</a>. &copy; 2026 Mirae Research.
 </footer>
 </body>
 </html>
