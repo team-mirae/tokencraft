@@ -1,0 +1,286 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "tokencraft",
+  "scopeName": "source.tokencraft",
+  "fileTypes": [
+    "tc"
+  ],
+  "comment": "The lexical grammar of the tokencraft spec, (lang 0). A token's class is fixed by its first byte (S1) and no token spans a line (S2), so no rule here carries state from one line to the next. The keyword lists must equal the closed set in src/syntax.rs; utils/highlight/test.py checks that.",
+  "patterns": [
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#semicolon"
+    },
+    {
+      "include": "#string"
+    },
+    {
+      "include": "#definition"
+    },
+    {
+      "include": "#head"
+    },
+    {
+      "include": "#close"
+    },
+    {
+      "include": "#sigil"
+    },
+    {
+      "include": "#number"
+    },
+    {
+      "include": "#word"
+    },
+    {
+      "include": "#illegal"
+    }
+  ],
+  "repository": {
+    "comment": {
+      "match": "^ *;;(?: [\\x20-\\x7e]*)?$",
+      "name": "comment.line.double-semicolon.tokencraft"
+    },
+    "semicolon": {
+      "match": ";.*$",
+      "name": "invalid.illegal.comment.tokencraft"
+    },
+    "string": {
+      "begin": "\"",
+      "end": "\"|$",
+      "name": "string.quoted.double.tokencraft",
+      "patterns": [
+        {
+          "match": "\\\\(?:[nt\\\\\\\"]|x[0-9a-f]{2})",
+          "name": "constant.character.escape.tokencraft"
+        },
+        {
+          "match": "\\\\.?",
+          "name": "invalid.illegal.escape.tokencraft"
+        },
+        {
+          "match": "[^\\x20-\\x7e]",
+          "name": "invalid.illegal.byte.tokencraft"
+        }
+      ]
+    },
+    "definition": {
+      "patterns": [
+        {
+          "match": "(\\()(module|patch)( +)(@[a-z][a-z0-9]*(?:_[a-z0-9]+)*(?:\\.[a-z][a-z0-9]*(?:_[a-z0-9]+)*)*)(?=[ )]|$)",
+          "captures": {
+            "1": {
+              "name": "punctuation.section.parens.begin.tokencraft"
+            },
+            "2": {
+              "name": "storage.type.tokencraft"
+            },
+            "4": {
+              "name": "entity.name.namespace.tokencraft"
+            }
+          }
+        },
+        {
+          "match": "(\\()(extern|fn)( +)(@[a-z][a-z0-9]*(?:_[a-z0-9]+)*(?:\\.[a-z][a-z0-9]*(?:_[a-z0-9]+)*)*)(?=[ )]|$)",
+          "captures": {
+            "1": {
+              "name": "punctuation.section.parens.begin.tokencraft"
+            },
+            "2": {
+              "name": "storage.type.tokencraft"
+            },
+            "4": {
+              "name": "entity.name.function.definition.tokencraft"
+            }
+          }
+        },
+        {
+          "match": "(\\()(const|data)( +)(@[a-z][a-z0-9]*(?:_[a-z0-9]+)*(?:\\.[a-z][a-z0-9]*(?:_[a-z0-9]+)*)*)(?=[ )]|$)",
+          "captures": {
+            "1": {
+              "name": "punctuation.section.parens.begin.tokencraft"
+            },
+            "2": {
+              "name": "storage.type.tokencraft"
+            },
+            "4": {
+              "name": "variable.other.constant.tokencraft"
+            }
+          }
+        },
+        {
+          "match": "(\\()(type)( +)(#[a-z][a-z0-9]*(?:_[a-z0-9]+)*)(?=[ )]|$)",
+          "captures": {
+            "1": {
+              "name": "punctuation.section.parens.begin.tokencraft"
+            },
+            "2": {
+              "name": "storage.type.tokencraft"
+            },
+            "4": {
+              "name": "entity.name.type.definition.tokencraft"
+            }
+          }
+        },
+        {
+          "match": "(\\()(block)( +)(\\^[a-z][a-z0-9]*(?:_[a-z0-9]+)*)(?=[ )]|$)",
+          "captures": {
+            "1": {
+              "name": "punctuation.section.parens.begin.tokencraft"
+            },
+            "2": {
+              "name": "storage.type.tokencraft"
+            },
+            "4": {
+              "name": "entity.name.label.definition.tokencraft"
+            }
+          }
+        }
+      ]
+    },
+    "head": {
+      "patterns": [
+        {
+          "match": "(\\()(example|extern|module|block|const|patch|data|type|fn)(?=[ )]|$)",
+          "captures": {
+            "1": {
+              "name": "punctuation.section.parens.begin.tokencraft"
+            },
+            "2": {
+              "name": "storage.type.tokencraft"
+            }
+          }
+        },
+        {
+          "match": "(\\()(expect_trap|put_block|eff_set|variant|expect|export|params|stdout|struct|bytes|field|stdin|args|base|drop|enum|lang|post|rets|word|zero|doc|eff|pre|put|use|in)(?=[ )]|$)",
+          "captures": {
+            "1": {
+              "name": "punctuation.section.parens.begin.tokencraft"
+            },
+            "2": {
+              "name": "keyword.other.clause.tokencraft"
+            }
+          }
+        },
+        {
+          "match": "(\\()(vals|let|set|var|do)(?=[ )]|$)",
+          "captures": {
+            "1": {
+              "name": "punctuation.section.parens.begin.tokencraft"
+            },
+            "2": {
+              "name": "keyword.other.binding.tokencraft"
+            }
+          }
+        },
+        {
+          "match": "(\\()(continue|default|switch|break|match|range|body|case|each|else|loop|tail|then|trap|when|cbr|for|ret|try|br|if|to)(?=[ )]|$)",
+          "captures": {
+            "1": {
+              "name": "punctuation.section.parens.begin.tokencraft"
+            },
+            "2": {
+              "name": "keyword.control.tokencraft"
+            }
+          }
+        },
+        {
+          "match": "(\\()(result|array|slice|fnty)(?=[ )]|$)",
+          "captures": {
+            "1": {
+              "name": "punctuation.section.parens.begin.tokencraft"
+            },
+            "2": {
+              "name": "support.type.tokencraft"
+            }
+          }
+        },
+        {
+          "match": "(\\()(add_ovf_s|add_ovf_u|mul_ovf_s|mul_ovf_u|sub_ovf_s|sub_ovf_u|inttoptr|ptrtoint|bitcast|implies|ftoi_s|ftoi_u|ftrunc|itof_s|itof_u|ptradd|calli|div_s|div_u|fnref|fsqrt|is_ok|rem_s|rem_u|shr_s|shr_u|stack|store|trunc|addr|call|copy|fabs|fadd|fdiv|fext|fill|fmax|fmin|fmul|fneg|fsub|ge_s|ge_u|gt_s|gt_u|le_s|le_u|load|lt_s|lt_u|sext|zext|add|and|err|feq|fge|fgt|fle|flt|fma|fne|len|mul|out|sel|shl|str|sub|tag|xor|at|eq|ne|ok|or)(?=[ )]|$)",
+          "captures": {
+            "1": {
+              "name": "punctuation.section.parens.begin.tokencraft"
+            },
+            "2": {
+              "name": "support.function.operation.tokencraft"
+            }
+          }
+        },
+        {
+          "match": "\\([^ ()\\\"]*",
+          "name": "invalid.illegal.head.tokencraft"
+        }
+      ]
+    },
+    "close": {
+      "match": "\\)",
+      "name": "punctuation.section.parens.end.tokencraft"
+    },
+    "sigil": {
+      "patterns": [
+        {
+          "match": "%[a-z][a-z0-9]*(?:_[a-z0-9]+)*(?=[ )]|$)",
+          "name": "variable.other.local.tokencraft"
+        },
+        {
+          "match": "@(?:rt|std)(?:\\.[a-z][a-z0-9]*(?:_[a-z0-9]+)*)+(?=[ )]|$)",
+          "name": "support.function.library.tokencraft"
+        },
+        {
+          "match": "@[a-z][a-z0-9]*(?:_[a-z0-9]+)*(?:\\.[a-z][a-z0-9]*(?:_[a-z0-9]+)*)*(?=[ )]|$)",
+          "name": "entity.name.function.tokencraft"
+        },
+        {
+          "match": "\\^[a-z][a-z0-9]*(?:_[a-z0-9]+)*(?=[ )]|$)",
+          "name": "entity.name.label.tokencraft"
+        },
+        {
+          "match": "#[a-z][a-z0-9]*(?:_[a-z0-9]+)*(?=[ )]|$)",
+          "name": "entity.name.type.tokencraft"
+        },
+        {
+          "match": "!(?:alloc|io|raw|trap)(?=[ )]|$)",
+          "name": "storage.modifier.effect.tokencraft"
+        },
+        {
+          "match": "\\.[a-z][a-z0-9]*(?:_[a-z0-9]+)*(?=[ )]|$)",
+          "name": "variable.other.member.tokencraft"
+        }
+      ]
+    },
+    "number": {
+      "patterns": [
+        {
+          "match": "-?(?:0|[1-9][0-9]*)\\.[0-9]+(?:e-?(?:0|[1-9][0-9]*))?(?=[ )]|$)",
+          "name": "constant.numeric.float.tokencraft"
+        },
+        {
+          "match": "-?(?:0|[1-9][0-9]*)(?=[ )]|$)",
+          "name": "constant.numeric.integer.tokencraft"
+        }
+      ]
+    },
+    "word": {
+      "patterns": [
+        {
+          "match": "(?:bool|f32|f64|i16|i32|i64|ptr|i8)(?=[ )]|$)",
+          "name": "support.type.primitive.tokencraft"
+        },
+        {
+          "match": "(?:false|true|inf|nan)(?=[ )]|$)",
+          "name": "constant.language.tokencraft"
+        },
+        {
+          "match": "(?:expect_trap|add_ovf_s|add_ovf_u|mul_ovf_s|mul_ovf_u|put_block|sub_ovf_s|sub_ovf_u|continue|inttoptr|ptrtoint|bitcast|default|eff_set|example|implies|variant|expect|export|extern|ftoi_s|ftoi_u|ftrunc|itof_s|itof_u|module|params|ptradd|result|stdout|struct|switch|array|block|break|bytes|calli|const|div_s|div_u|field|fnref|fsqrt|is_ok|match|patch|range|rem_s|rem_u|shr_s|shr_u|slice|stack|stdin|store|trunc|addr|args|base|body|call|case|copy|data|drop|each|else|enum|fabs|fadd|fdiv|fext|fill|fmax|fmin|fmul|fneg|fnty|fsub|ge_s|ge_u|gt_s|gt_u|lang|le_s|le_u|load|loop|lt_s|lt_u|post|rets|sext|tail|then|trap|type|vals|when|word|zero|zext|add|and|cbr|doc|eff|err|feq|fge|fgt|fle|flt|fma|fne|for|len|let|mul|out|pre|put|ret|sel|set|shl|str|sub|tag|try|use|var|xor|at|br|do|eq|fn|if|in|ne|ok|or|to)(?=[ )]|$)",
+          "name": "keyword.other.tokencraft"
+        }
+      ]
+    },
+    "illegal": {
+      "match": "[^ ()\\\"]+",
+      "name": "invalid.illegal.token.tokencraft"
+    }
+  }
+}
