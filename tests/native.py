@@ -3,7 +3,8 @@
 usage: native.py TOKENCRAFT TARGET [--via COMMAND] [--keep DIR] [FILE...]
 
 A file may name the other modules of its program on a line `;; with FILE...`, and a memory
-budget for the interpreter and the build alike on a line `;; mem N`. Standard input is the
+budget for the interpreter and the build alike on a line `;; mem N`, and a step budget for the
+interpreter on a line `;; fuel N`. Standard input is the
 line after `;; stdin ` for a file with an @main, and the example's (stdin clause for an example.
 A file with an @main is one case. In a file without one, every example becomes a case: a copy
 of the module with a generated @main that makes the example's call, writes the raw results to
@@ -107,12 +108,13 @@ def main():
     for path in files:
         more = [os.path.abspath(f) for line in open(path) if line.startswith(";; with ") for f in line.split()[2:]]
         mem = [a for line in open(path) if line.startswith(";; mem ") for a in ("--mem", line.split()[2])]
+        fuel = [a for line in open(path) if line.startswith(";; fuel ") for a in ("--fuel", line.split()[2])]
         for name, src, stdin in cases(path):
             if src is None: skipped += 1; continue
             tc = os.path.join(work, name + ".tc")
             open(tc, "w").write(src)
             open(os.path.join(work, name + ".in"), "wb").write(stdin)
-            r = subprocess.run([tool, "run"] + mem + [name + ".tc"] + more, cwd=work, capture_output=True, input=stdin)
+            r = subprocess.run([tool, "run"] + mem + fuel + [name + ".tc"] + more, cwd=work, capture_output=True, input=stdin)
             if r.returncode in (1, 3) and (b"(diag " in r.stderr or b"(undefined " in r.stderr or b"(limit " in r.stderr):
                 skipped += 1; continue  # only the interpreter can see these outcomes
             b = subprocess.run([tool, "build", "--target", target] + mem + ["-o", name, name + ".tc"] + more, cwd=work, capture_output=True)

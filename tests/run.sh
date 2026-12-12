@@ -10,10 +10,12 @@ with() { sed -n 's/^;; with //p' "$1"; }
 mem() { sed -n 's/^;; mem \(.*\)/--mem \1/p' "$1"; }
 # and the line its @main reads from standard input on a line `;; stdin TEXT`; without one, nothing
 input() { sed -n 's/^;; stdin //p' "$1"; }
+# and a step budget above the default on a line `;; fuel N`
+fuel() { sed -n 's/^;; fuel \(.*\)/--fuel \1/p' "$1"; }
 
 # 1. files whose examples must all pass
 for f in examples/core.tc examples/milestone.tc examples/collections.tc tests/*.tc tests/link/*.tc tests/report/hanging.tc; do
-  if out=$("$T" test "$f" $(with "$f")); then say "ok   $f"; else say "FAIL $f"; say "$out"; fail=1; fi
+  if out=$("$T" test $(fuel "$f") "$f" $(with "$f")); then say "ok   $f"; else say "FAIL $f"; say "$out"; fail=1; fi
 done
 
 # 2. files that must check cleanly, including Surface and patches
