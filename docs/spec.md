@@ -505,6 +505,25 @@ SHA-256, SHA-384 and SHA-512 as FIPS 180-4 defines them. The functions below are
 - No branch and no address depends on the message bytes, only on lengths.
 - Traps: code 4 for a negative length.
 
+### `@std.sha3`
+
+SHA3-256, SHA3-512, SHAKE128 and SHAKE256 as FIPS 202 defines them, over one Keccak-f[1600]. All four are one sponge: a context of `@std.sha3.ctx` (232) bytes, aligned to 8, that `absorb` feeds and `squeeze` reads, so a SHAKE takes its input and gives its output in as many pieces as the caller likes. That is what ML-KEM needs of it.
+
+| Function | Signature | Behaviour |
+| --- | --- | --- |
+| `@std.sha3.sha3_256`, `sha3_512` | `(params %p ptr %n i64 %out ptr) (rets) (eff !raw !trap)` | Writes the 32- or 64-byte digest of the `n` bytes at `p` to `out` |
+| `@std.sha3.shake128`, `shake256` | `(params %p ptr %n i64 %out ptr %m i64) (rets) (eff !raw !trap)` | Writes `m` bytes of output for the `n` bytes at `p` to `out` |
+| `@std.sha3.sha3_256_init`, `sha3_512_init`, `shake128_init`, `shake256_init` | `(params %c ptr) (rets) (eff !raw)` | Starts that function in the context at `c` |
+| `@std.sha3.absorb` | `(params %c ptr %p ptr %n i64) (rets) (eff !raw !trap)` | Adds the `n` bytes at `p` to the input |
+| `@std.sha3.squeeze` | `(params %c ptr %out ptr %n i64) (rets) (eff !raw !trap)` | Writes the next `n` bytes of output to `out` |
+| `@std.sha3.sha3_256_final`, `sha3_512_final` | `(params %c ptr %out ptr) (rets) (eff !raw !trap)` | Writes the digest to `out` and clears the context |
+| `@std.sha3.keccak` | `(params %s ptr) (rets) (eff !raw)` | Keccak-f[1600] on the 25 lanes at `s` |
+
+- **The first `squeeze` ends the input:** it pads and permutes, and every later `squeeze` continues the same output stream, so reading 3 bytes 100 times gives the first 300 bytes.
+- **A context is not cleared by `squeeze`,** because more output may be wanted; a caller that absorbed a secret clears the 232 bytes itself when done. The one-shot calls and the two `final` functions do clear.
+- No branch and no address depends on the bytes absorbed or squeezed, only on lengths.
+- Traps: code 4 for a negative length, for `absorb` after a `squeeze`, and for a `final` after a `squeeze`.
+
 ## The full stack
 
 tokencraft owns every layer from the command line to the bytes of the executable: no LLVM, no system assembler and no system linker. There is no IDE and no language server. The one thing kept for editors is a syntax highlighting grammar in `utils/highlight/`; it is outside the toolchain, and no command reads it. Every tool is a subcommand of one `tokencraft` command-line program, and every subcommand is stateless: it reads only the files and standard input it is given, writes only standard output and the files it is told to write, keeps no cache, daemon or config between runs, and gives the same output for the same input. Agents drive it the way they drive any shell tool. The whole project is open source under the MIT License, copyright Mirae Research, at github.com/team-mirae/tokencraft. That repository's Releases page is the official place to download the toolchain: one archive per host holding the single `tokencraft` binary, built and tested by the release workflow when a version tag is pushed. The last column flags where owning a layer has a real cost.
