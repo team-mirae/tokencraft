@@ -255,6 +255,16 @@ Names under `@rt.` belong to the runtime. They are built in, so every module can
 
 `@rt.write` checks its arguments in this order, on every target and in the interpreter alike: an `fd` other than 1 (standard output) or 2 (standard error) returns -9; `n < 0` returns -22; `n = 0` returns 0 without reading memory; otherwise all `n` bytes are written and `n` is returned. The bytes must lie inside one live region, like any `!raw` access. On the targets it is the `write` system call, repeated until every byte is out; if the system refuses, the negated error number is returned.
 
+### Modules
+
+A program is a set of modules: every file given to one command. Module names are unique in the set (`duplicate_module`).
+
+- **`(use @m)`** lets a module name the items of `@m` as `@m.item`: its functions, externs, consts and data. Every item of a used module is visible; `(export)` is about C linkage, not visibility. A module's own names are looked up first, and the runtime's `@rt.` names are never reached through another module.
+- **Checking crosses modules.** Arity, types and effects of a call to `@m.f` are checked against `@m`'s declaration exactly as for a local function, so a pure function cannot call a `!raw` one in another module either.
+- **Diagnostics:** `module_not_used` when `@m.item` exists but the module has no `(use @m)`; `unknown_module` when a name is written under a used module whose file was not given; `unknown_global` when the used module has no such item. A `(use` of a module that was not given is not an error until a name under it is needed.
+- **Commands:** `check` and `test` take any number of files, treat them as one program and report file by file. `run` and `build` start at `@main` of the first file; the other files are the modules it may use.
+- **Linking** is part of `build`. Only what `@main` can reach is built: the functions it calls or takes references of, in any module, and the data they name. A listing names each function `module.function`.
+
 ### The entry point
 
 A program starts at `(fn @main (params) (rets i32) ...)`, which may declare any effects. The low 8 bits of its result are the exit status of the process. `tokencraft run` and `tokencraft build` report `no_main` for a module without one; `check` and `test` do not need it.

@@ -2,6 +2,7 @@
 
 usage: native.py TOKENCRAFT TARGET [--via COMMAND] [--keep DIR] [FILE...]
 
+A file may name the other modules of its program on a line `;; with FILE...`.
 A file with an @main is one case. In a file without one, every example becomes a case: a copy
 of the module with a generated @main that makes the example's call, writes the raw results to
 standard output and returns 0. Each case is run by the interpreter and built for TARGET; the
@@ -10,7 +11,7 @@ standard output, standard error and the exit status must all match.
 """
 import glob, os, shlex, subprocess, sys, tempfile
 
-DEFAULT = ["examples/core.tc", "examples/milestone.tc", "tests/*.tc", "tests/run/*.tc"]
+DEFAULT = ["examples/core.tc", "examples/milestone.tc", "tests/*.tc", "tests/run/*.tc", "tests/link/*.tc"]
 
 def read(src):
     """A small reader for the bracket tree: a list is [keyword, child...], an atom is its text."""
@@ -90,14 +91,15 @@ def main():
     os.makedirs(work, exist_ok=True)
     want, skipped, failed = {}, 0, []
     for path in files:
+        more = [os.path.abspath(f) for line in open(path) if line.startswith(";; with ") for f in line.split()[2:]]
         for name, src, why in cases(path):
             if src is None: skipped += 1; continue
             tc = os.path.join(work, name + ".tc")
             open(tc, "w").write(src)
-            r = subprocess.run([tool, "run", name + ".tc"], cwd=work, capture_output=True)
+            r = subprocess.run([tool, "run", name + ".tc"] + more, cwd=work, capture_output=True)
             if r.returncode in (1, 3) and (b"(diag " in r.stderr or b"(undefined " in r.stderr or b"(limit " in r.stderr):
                 skipped += 1; continue  # only the interpreter can see these outcomes
-            b = subprocess.run([tool, "build", "--target", target, "-o", name, name + ".tc"], cwd=work, capture_output=True)
+            b = subprocess.run([tool, "build", "--target", target, "-o", name, name + ".tc"] + more, cwd=work, capture_output=True)
             if b.returncode != 0:
                 failed.append(f"{name}: build: {b.stdout.decode().strip()}"); continue
             want[name] = (r.stdout, r.stderr, r.returncode)

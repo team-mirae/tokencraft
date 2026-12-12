@@ -1,0 +1,11 @@
+;; expect-diag module_not_used
+;; with tests/link/geometry.tc
+(module @r.module_not_used
+  (lang 0)
+  (fn @f (params) (rets i64) (eff)
+    (block ^entry (in)
+      (let %a (call @t.geometry.area 2 3))
+      (ret %a)
+    )
+  )
+)

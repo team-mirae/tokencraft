@@ -68,7 +68,9 @@ pub fn emit(u: &mut Unit) -> Result<(), BuildErr> {
     let mut a = A { u, blocks: vec![], traps: vec![], staging: 0 };
     a.start();
     for i in 0..a.u.p.fns.len() {
-        a.func(i)?;
+        if a.u.reach[i] {
+            a.func(i)?;
+        }
     }
     a.runtime();
     Ok(())

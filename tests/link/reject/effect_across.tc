@@ -1,0 +1,12 @@
+;; expect-diag effect_missing
+;; with tests/link/geometry.tc
+(module @r.effect_across
+  (lang 0)
+  (use @t.geometry)
+  (fn @f (params) (rets i8) (eff)
+    (block ^entry (in)
+      (let %b (call @t.geometry.first_byte))
+      (ret %b)
+    )
+  )
+)

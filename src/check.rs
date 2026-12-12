@@ -192,15 +192,23 @@ pub struct CBlock {
 
 #[derive(Clone, Debug)]
 pub struct CFn {
+    /// The module that defines it: an index into `Program::mods`.
+    pub module: usize,
     pub name: String,
     pub fnty: FnTy,
     pub line: usize,
+    /// The functions, externs and data items it names, for finding what a program can reach.
+    pub calls: Vec<usize>,
+    pub exts: Vec<usize>,
+    pub datas: Vec<usize>,
     /// None for a Surface function, which the interpreter cannot run yet.
     pub blocks: Option<Vec<CBlock>>,
 }
 
 #[derive(Clone, Debug)]
 pub struct CData {
+    /// Module and item name joined by a dot, as listings print it.
+    pub name: String,
     pub align: u64,
     pub bytes: Vec<u8>,
 }
@@ -218,12 +226,21 @@ pub enum Global {
 pub const RT_PREFIX: &str = "rt.";
 pub const RT_WRITE: usize = 0;
 
+/// One module of a program: its own names, and the modules it may name items of.
+pub struct ModInfo {
+    pub name: String,
+    pub uses: Vec<String>,
+    pub globals: HashMap<String, Global>,
+}
+
+/// Every module given to a command, checked together. Functions, externs and data items of all
+/// modules share one index space; names are looked up per module.
 pub struct Program {
     pub fns: Vec<CFn>,
     pub externs: Vec<(String, FnTy)>,
     pub rt: Vec<(String, FnTy)>,
     pub data: Vec<CData>,
-    pub globals: HashMap<String, Global>,
+    pub mods: Vec<ModInfo>,
 }
 
 impl Program {
@@ -245,18 +262,57 @@ impl Program {
             Callee::Rt(i) => &self.rt[i].1,
         }
     }
-    pub fn callee_name(&self, c: Callee) -> &str {
+    /// A callee's name as module `from` writes it: bare inside its own module, qualified outside.
+    pub fn callee_name(&self, c: Callee, from: usize) -> String {
         match c {
-            Callee::Fn(i) => &self.fns[i].name,
-            Callee::Ext(i) => &self.externs[i].0,
-            Callee::Rt(i) => &self.rt[i].0,
+            Callee::Fn(i) if self.fns[i].module != from => {
+                format!("{}.{}", self.mods[self.fns[i].module].name, self.fns[i].name)
+            }
+            Callee::Fn(i) => self.fns[i].name.clone(),
+            Callee::Ext(i) => self.externs[i].0.clone(),
+            Callee::Rt(i) => self.rt[i].0.clone(),
         }
+    }
+    /// What `@name` means inside module `m`: one of its own items or a runtime function, or
+    /// `@module.item` for an item of a module that `m` names in a `(use`.
+    pub fn resolve(&self, m: usize, name: &str) -> Result<&Global, (&'static str, String)> {
+        let me = &self.mods[m];
+        if let Some(g) = me.globals.get(name) {
+            return Ok(g);
+        }
+        let under = |module: &str| name.strip_prefix(module).and_then(|r| r.strip_prefix('.'));
+        let mut lacks = None;
+        for u in &me.uses {
+            if let Some(rest) = under(u) {
+                match self.mods.iter().find(|k| &k.name == u) {
+                    None => {
+                        return Err((
+                            "unknown_module",
+                            format!("(use @{}) names a module that is not part of this program; give its file too", u),
+                        ))
+                    }
+                    Some(k) => match k.globals.get(rest) {
+                        Some(g) if !matches!(g, Global::Rt(_)) => return Ok(g),
+                        _ => lacks = Some(format!("@{} has no item @{}", u, rest)),
+                    },
+                }
+            }
+        }
+        let has =
+            |k: &&ModInfo| under(&k.name).map(|r| matches!(k.globals.get(r), Some(g) if !matches!(g, Global::Rt(_))));
+        if let Some(k) = self.mods.iter().find(|k| has(k) == Some(true)) {
+            return Err((
+                "module_not_used",
+                format!("@{} is an item of @{}; add (use @{}) to this module", name, k.name, k.name),
+            ));
+        }
+        Err(("unknown_global", lacks.unwrap_or(format!("@{} is not defined in this module or in one it uses", name))))
     }
 }
 
-/// The function `tokencraft run` and `tokencraft build` start: `@main (params) (rets i32)`.
-pub fn entry(p: &Program) -> Result<usize, String> {
-    match p.globals.get("main") {
+/// The function `tokencraft run` and `tokencraft build` start: `@main (params) (rets i32)` of module `m`.
+pub fn entry(p: &Program, m: usize) -> Result<usize, String> {
+    match p.mods[m].globals.get("main") {
         Some(Global::Fn(i)) if p.fns[*i].fnty.params.is_empty() && p.fns[*i].fnty.rets == [Ty::I32] => Ok(*i),
         Some(Global::Fn(_)) => Err("@main must be (fn @main (params) (rets i32) ...)".into()),
         _ => Err("this module has no (fn @main (params) (rets i32) ...) to start".into()),
@@ -338,8 +394,13 @@ struct Env {
 
 struct FnCx<'a> {
     p: &'a Program,
+    /// The module being checked.
+    m: usize,
     env: Env,
     effs: Vec<(String, String)>,
+    calls: Vec<usize>,
+    exts: Vec<usize>,
+    datas: Vec<usize>,
 }
 
 type E<T> = Result<T, (&'static str, String)>;
@@ -376,9 +437,9 @@ impl<'a> FnCx<'a> {
                 }
                 Ok(rv)
             }
-            Operand::Global(g) => match self.p.globals.get(g) {
-                Some(Global::Const(ct, v)) if ct == t => Ok(RV::K(*v)),
-                Some(Global::Const(ct, _)) => e("type_mismatch", format!("@{} is {}, but {} is needed here", g, ct, t)),
+            Operand::Global(g) => match self.p.resolve(self.m, g)? {
+                Global::Const(ct, v) if ct == t => Ok(RV::K(*v)),
+                Global::Const(ct, _) => e("type_mismatch", format!("@{} is {}, but {} is needed here", g, ct, t)),
                 _ => e("bad_operand", format!("@{} is not a const; only consts can be used as values", g)),
             },
             _ => match literal(o, t) {
@@ -410,14 +471,20 @@ impl<'a> FnCx<'a> {
             _ => e("type_mismatch", format!("expected f32 or f64, got {}", t)),
         }
     }
-    fn callee(&self, o: &Operand) -> E<Callee> {
+    fn callee(&mut self, o: &Operand) -> E<Callee> {
+        let p = self.p;
         match o {
-            Operand::Global(g) => match self.p.globals.get(g) {
-                Some(Global::Fn(i)) => Ok(Callee::Fn(*i)),
-                Some(Global::Ext(i)) => Ok(Callee::Ext(*i)),
-                Some(Global::Rt(i)) => Ok(Callee::Rt(*i)),
-                Some(_) => e("bad_operand", format!("@{} is not a fn or extern", g)),
-                None => e("unknown_global", format!("@{} is not defined in this module", g)),
+            Operand::Global(g) => match p.resolve(self.m, g)? {
+                Global::Fn(i) => {
+                    self.calls.push(*i);
+                    Ok(Callee::Fn(*i))
+                }
+                Global::Ext(i) => {
+                    self.exts.push(*i);
+                    Ok(Callee::Ext(*i))
+                }
+                Global::Rt(i) => Ok(Callee::Rt(*i)),
+                _ => e("bad_operand", format!("@{} is not a fn or extern", g)),
             },
             _ => e("bad_operand", format!("expected a @function, got {}", show(o))),
         }
@@ -710,8 +777,11 @@ impl<'a> FnCx<'a> {
             "addr" => {
                 n(1)?;
                 match &a[0] {
-                    Operand::Global(g) => match self.p.globals.get(g) {
-                        Some(Global::Data(i)) => (Addr(*i), vec![Ty::Ptr]),
+                    Operand::Global(g) => match self.p.resolve(self.m, g)? {
+                        Global::Data(i) => {
+                            self.datas.push(*i);
+                            (Addr(*i), vec![Ty::Ptr])
+                        }
                         _ => return e("bad_operand", format!("@{} is not a data item", g)),
                     },
                     o => return e("bad_operand", format!("(addr takes a @data item, got {}", show(o))),
@@ -724,9 +794,9 @@ impl<'a> FnCx<'a> {
                 let c = self.callee(&a[0])?;
                 let f = self.p.callee_fnty(c).clone();
                 for x in &f.effs {
-                    self.need(x, format!("(call @{} has !{}", self.p.callee_name(c), x));
+                    self.need(x, format!("(call @{} has !{}", self.p.callee_name(c, self.m), x));
                 }
-                (Call(c, self.args(&f, &a[1..], &format!("@{}", self.p.callee_name(c)))?), f.rets.clone())
+                (Call(c, self.args(&f, &a[1..], &format!("@{}", self.p.callee_name(c, self.m)))?), f.rets.clone())
             }
             "fnref" => {
                 n(1)?;
@@ -755,57 +825,95 @@ impl<'a> FnCx<'a> {
     }
 }
 
+/// The result of checking a set of modules. Diagnostics and Surface functions carry the index of
+/// their module in the set.
 pub struct Checked {
     pub program: Program,
-    pub diags: Vec<Diag>,
-    pub surface_fns: Vec<String>,
+    pub diags: Vec<(usize, Diag)>,
+    pub surface_fns: Vec<(usize, String)>,
 }
 
-pub fn check(m: &Module) -> Checked {
-    let mut diags = Vec::new();
-    let mp = format!("@{}", m.name);
-    let mut p = Program { fns: vec![], externs: vec![], rt: Program::runtime(), data: vec![], globals: HashMap::new() };
-    for (i, (name, _)) in p.rt.iter().enumerate() {
-        p.globals.insert(name.clone(), Global::Rt(i));
-    }
-    let mut tnames: HashMap<String, usize> = HashMap::new();
+/// Checks every module of a program together, so that names, types and effects hold across them.
+pub fn check(mods: &[&Module]) -> Checked {
+    let mut p = Program { fns: vec![], externs: vec![], rt: Program::runtime(), data: vec![], mods: vec![] };
+    let mut all = Vec::new();
     let mut surface_fns = Vec::new();
-
-    let sig_ok = |s: &Sig, path: &str, diags: &mut Vec<Diag>| -> bool {
-        for x in &s.effs {
-            if !EFFECTS.contains(&x.as_str()) {
-                diags.push(Diag::new(
-                    "unknown_effect",
-                    path,
-                    s.line,
-                    format!("!{} is not an effect; effects are !trap !raw !alloc !io", x),
-                ));
-                return false;
-            }
+    for (mi, m) in mods.iter().enumerate() {
+        let mut globals = HashMap::new();
+        for (i, (name, _)) in p.rt.iter().enumerate() {
+            globals.insert(name.clone(), Global::Rt(i));
         }
-        true
-    };
+        if mods.iter().enumerate().any(|(k, o)| k != mi && o.name == m.name) {
+            let msg = format!("@{} is the name of two modules of this program", m.name);
+            all.push((mi, Diag::new("duplicate_module", format!("@{}", m.name), m.line, msg)));
+        }
+        p.mods.push(ModInfo { name: m.name.clone(), uses: m.uses.clone(), globals });
+    }
+    // the names and signatures of every module come first, so a module can name another's items
+    let mut first_fn = Vec::new();
+    for (mi, m) in mods.iter().enumerate() {
+        first_fn.push(p.fns.len());
+        let mut diags = Vec::new();
+        names(&mut p, mi, m, &mut diags);
+        consts_and_data(&mut p, mi, m, &mut diags);
+        all.extend(diags.into_iter().map(|d| (mi, d)));
+    }
+    for (mi, m) in mods.iter().enumerate() {
+        let mut diags = Vec::new();
+        functions(&mut p, mi, m, first_fn[mi], &mut diags, &mut surface_fns);
+        all.extend(diags.into_iter().map(|d| (mi, d)));
+    }
+    all.sort_by_key(|(mi, _)| *mi);
+    Checked { program: p, diags: all, surface_fns }
+}
 
-    // pass 1: names
+fn sig_ok(s: &Sig, path: &str, diags: &mut Vec<Diag>) -> bool {
+    for x in &s.effs {
+        if !EFFECTS.contains(&x.as_str()) {
+            diags.push(Diag::new(
+                "unknown_effect",
+                path,
+                s.line,
+                format!("!{} is not an effect; effects are !trap !raw !alloc !io", x),
+            ));
+            return false;
+        }
+    }
+    true
+}
+
+fn names(p: &mut Program, mi: usize, m: &Module, diags: &mut Vec<Diag>) {
+    let mp = format!("@{}", m.name);
+    let mut tnames: HashMap<String, usize> = HashMap::new();
+
     for it in &m.items {
         let (name, line) = match it {
             Item::Fn(f) => {
-                p.globals.insert(f.name.clone(), Global::Fn(p.fns.len()));
-                p.fns.push(CFn { name: f.name.clone(), fnty: f.sig.fnty(), line: f.line, blocks: None });
+                p.mods[mi].globals.insert(f.name.clone(), Global::Fn(p.fns.len()));
+                p.fns.push(CFn {
+                    module: mi,
+                    name: f.name.clone(),
+                    fnty: f.sig.fnty(),
+                    line: f.line,
+                    calls: vec![],
+                    exts: vec![],
+                    datas: vec![],
+                    blocks: None,
+                });
                 (&f.name, f.line)
             }
             Item::Extern { name, sig, line } => {
-                p.globals.insert(name.clone(), Global::Ext(p.externs.len()));
+                p.mods[mi].globals.insert(name.clone(), Global::Ext(p.externs.len()));
                 p.externs.push((name.clone(), sig.fnty()));
                 (name, *line)
             }
             Item::Data { name, line, .. } => {
-                p.globals.insert(name.clone(), Global::Data(p.data.len()));
-                p.data.push(CData { align: 1, bytes: vec![] });
+                p.mods[mi].globals.insert(name.clone(), Global::Data(p.data.len()));
+                p.data.push(CData { name: format!("{}.{}", m.name, name), align: 1, bytes: vec![] });
                 (name, *line)
             }
             Item::Const { name, ty, line, .. } => {
-                p.globals.insert(name.clone(), Global::Const(ty.clone(), Val::B(false)));
+                p.mods[mi].globals.insert(name.clone(), Global::Const(ty.clone(), Val::B(false)));
                 (name, *line)
             }
             Item::Type { name, line } => {
@@ -847,8 +955,10 @@ pub fn check(m: &Module) -> Checked {
             ));
         }
     }
+}
 
-    // pass 2: consts and data
+fn consts_and_data(p: &mut Program, mi: usize, m: &Module, diags: &mut Vec<Diag>) {
+    let mp = format!("@{}", m.name);
     for it in &m.items {
         match it {
             Item::Const { name, ty, value, line } => {
@@ -860,7 +970,7 @@ pub fn check(m: &Module) -> Checked {
                 };
                 match v {
                     Ok(v) => {
-                        p.globals.insert(name.clone(), Global::Const(ty.clone(), v));
+                        p.mods[mi].globals.insert(name.clone(), Global::Const(ty.clone(), v));
                     }
                     Err(msg) => diags.push(Diag::new("bad_literal", path, *line, msg)),
                 }
@@ -898,7 +1008,7 @@ pub fn check(m: &Module) -> Checked {
                 match bad {
                     Some(msg) => diags.push(Diag::new("bad_literal", path, *line, msg)),
                     None => {
-                        if let Some(Global::Data(i)) = p.globals.get(name) {
+                        if let Some(Global::Data(i)) = p.mods[mi].globals.get(name) {
                             let i = *i;
                             p.data[i].align = *align as u64;
                             p.data[i].bytes = bytes;
@@ -908,7 +1018,7 @@ pub fn check(m: &Module) -> Checked {
             }
             Item::Extern { name, sig, line } => {
                 let path = format!("{}/@{}", mp, name);
-                sig_ok(sig, &path, &mut diags);
+                sig_ok(sig, &path, diags);
                 if let Some(t) = sig.params.iter().map(|x| &x.1).chain(sig.rets.iter()).find(|t| !t.is_core()) {
                     diags.push(Diag::new(
                         "type_not_core",
@@ -921,9 +1031,18 @@ pub fn check(m: &Module) -> Checked {
             _ => {}
         }
     }
+}
 
-    // pass 3: functions
-    let mut fi = 0usize;
+fn functions(
+    p: &mut Program,
+    mi: usize,
+    m: &Module,
+    first_fn: usize,
+    diags: &mut Vec<Diag>,
+    surface_fns: &mut Vec<(usize, String)>,
+) {
+    let mp = format!("@{}", m.name);
+    let mut fi = first_fn;
     for it in &m.items {
         let f = match it {
             Item::Fn(f) => f,
@@ -932,25 +1051,29 @@ pub fn check(m: &Module) -> Checked {
         let idx = fi;
         fi += 1;
         let fpath = format!("{}/@{}", mp, f.name);
-        if !sig_ok(&f.sig, &fpath, &mut diags) {
+        if !sig_ok(&f.sig, &fpath, diags) {
             continue;
         }
         let blocks = match &f.code {
             Code::Body => {
-                surface_fns.push(f.name.clone());
+                surface_fns.push((mi, f.name.clone()));
                 continue;
             }
             Code::Blocks(b) => b,
         };
-        match check_fn(&p, f, blocks, &fpath) {
-            Ok(cb) => p.fns[idx].blocks = Some(cb),
+        match check_fn(p, mi, f, blocks, &fpath) {
+            Ok((cb, calls, exts, datas)) => {
+                let cf = &mut p.fns[idx];
+                (cf.blocks, cf.calls, cf.exts, cf.datas) = (Some(cb), calls, exts, datas);
+            }
             Err(d) => diags.push(d),
         }
     }
-    Checked { program: p, diags, surface_fns }
 }
 
-fn check_fn(p: &Program, f: &FnItem, blocks: &[Block], fpath: &str) -> Result<Vec<CBlock>, Diag> {
+type Refs = (Vec<CBlock>, Vec<usize>, Vec<usize>, Vec<usize>);
+
+fn check_fn(p: &Program, m: usize, f: &FnItem, blocks: &[Block], fpath: &str) -> Result<Refs, Diag> {
     for a in &f.attrs {
         if let Attr::Pre(l) | Attr::Post(l) = a {
             return Err(Diag::new(
@@ -992,9 +1115,11 @@ fn check_fn(p: &Program, f: &FnItem, blocks: &[Block], fpath: &str) -> Result<Ve
     }
     let mut all_effs: Vec<(String, String, String, usize)> = Vec::new();
     let mut out = Vec::new();
+    let (mut calls, mut exts, mut datas) = (vec![], vec![], vec![]);
     for b in blocks {
         let bpath = format!("{}/^{}", fpath, b.label);
-        let mut cx = FnCx { p, env: Env { names: HashMap::new(), n: 0 }, effs: vec![] };
+        let env = Env { names: HashMap::new(), n: 0 };
+        let mut cx = FnCx { p, m, env, effs: vec![], calls: vec![], exts: vec![], datas: vec![] };
         for (name, t) in &b.ins {
             if !t.is_core() {
                 return Err(Diag::new(
@@ -1122,6 +1247,9 @@ fn check_fn(p: &Program, f: &FnItem, blocks: &[Block], fpath: &str) -> Result<Ve
             term_path: tpath,
             term_line: b.term_line,
         });
+        calls.append(&mut cx.calls);
+        exts.append(&mut cx.exts);
+        datas.append(&mut cx.datas);
     }
     for (eff, why, path, line) in all_effs {
         if !f.sig.effs.contains(&eff) {
@@ -1133,5 +1261,5 @@ fn check_fn(p: &Program, f: &FnItem, blocks: &[Block], fpath: &str) -> Result<Ve
             ));
         }
     }
-    Ok(out)
+    Ok((out, calls, exts, datas))
 }

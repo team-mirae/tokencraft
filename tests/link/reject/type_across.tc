@@ -1,0 +1,12 @@
+;; expect-diag type_mismatch
+;; with tests/link/geometry.tc
+(module @r.type_across
+  (lang 0)
+  (use @t.geometry)
+  (fn @f (params %x i32) (rets i64) (eff)
+    (block ^entry (in %x i32)
+      (let %a (call @t.geometry.area %x 3))
+      (ret %a)
+    )
+  )
+)

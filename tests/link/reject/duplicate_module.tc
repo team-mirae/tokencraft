@@ -1,0 +1,10 @@
+;; expect-diag duplicate_module
+;; with tests/link/geometry.tc
+(module @t.geometry
+  (lang 0)
+  (fn @f (params) (rets i64) (eff)
+    (block ^entry (in)
+      (ret 0)
+    )
+  )
+)

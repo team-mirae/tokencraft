@@ -154,6 +154,8 @@ impl Asm {
 /// What a code generator works on: the program, the code so far and the labels of everything named.
 pub struct Unit<'a> {
     pub p: &'a Program,
+    /// Which functions @main can reach; only these are built.
+    pub reach: Vec<bool>,
     pub a: Asm,
     pub start: usize,
     pub entry: usize,
@@ -248,37 +250,42 @@ pub struct Built {
     pub data_bytes: usize,
 }
 
-pub fn build(p: &Program, module: &str, target: Target) -> Result<Built, BuildErr> {
+/// Builds the program that starts at @main of module `root`. Only what @main can reach is built:
+/// the functions it calls or takes references of, in any module, and the data they name.
+pub fn build(p: &Program, root: usize, target: Target) -> Result<Built, BuildErr> {
+    let module = p.mods[root].name.as_str();
     let mpath = format!("@{}", module);
-    if let Some((name, _)) = p.externs.first() {
-        return unsupported(
-            &format!("{}/@{}", mpath, name),
-            1,
-            "an extern needs the linker to read system libraries; the first milestone builds Core alone",
-        );
+    let entry = entry(p, root).map_err(|msg| BuildErr { code: "no_main", path: mpath.clone(), line: 1, msg })?;
+    let (mut reach, mut data_reach, mut todo) = (vec![false; p.fns.len()], vec![false; p.data.len()], vec![entry]);
+    while let Some(i) = todo.pop() {
+        if std::mem::replace(&mut reach[i], true) {
+            continue;
+        }
+        let f = &p.fns[i];
+        let fpath = format!("@{}/@{}", p.mods[f.module].name, f.name);
+        if f.blocks.is_none() {
+            return unsupported(&fpath, f.line, "a Surface function is built once tokencraft lower exists");
+        }
+        if let Some(x) = f.exts.first() {
+            let msg = format!(
+                "it calls the extern @{}, which needs the linker to read system libraries; build takes Core alone",
+                p.externs[*x].0
+            );
+            return unsupported(&fpath, f.line, msg);
+        }
+        todo.extend(&f.calls);
+        for d in &f.datas {
+            data_reach[*d] = true;
+        }
     }
-    if let Some(f) = p.fns.iter().find(|f| f.blocks.is_none()) {
-        return unsupported(
-            &format!("{}/@{}", mpath, f.name),
-            f.line,
-            "a Surface function is built once tokencraft lower exists",
-        );
-    }
-    let entry = entry(p).map_err(|msg| BuildErr { code: "no_main", path: mpath.clone(), line: 1, msg })?;
 
     let mut a = Asm { code: vec![], names: vec![], addrs: vec![], fixups: vec![], lines: vec![] };
     let start = a.label("_start");
-    let fn_labels = p.fns.iter().map(|f| a.label(format!("{}.{}", module, f.name))).collect();
+    let fn_labels = p.fns.iter().map(|f| a.label(format!("{}.{}", p.mods[f.module].name, f.name))).collect();
     let rt_labels = p.rt.iter().map(|(n, _)| a.label(n.clone())).collect();
-    let mut data_names = vec![String::new(); p.data.len()];
-    for (name, g) in &p.globals {
-        if let Global::Data(i) = g {
-            data_names[*i] = format!("{}.{}", module, name);
-        }
-    }
-    let data_labels: Vec<usize> = data_names.iter().map(|n| a.label(n.clone())).collect();
+    let data_labels: Vec<usize> = p.data.iter().map(|d| a.label(d.name.clone())).collect();
     let trap = a.label("tokencraft_rt_trap");
-    let mut u = Unit { p, a, start, entry, fn_labels, rt_labels, data_labels, trap, strings: vec![] };
+    let mut u = Unit { p, reach, a, start, entry, fn_labels, rt_labels, data_labels, trap, strings: vec![] };
     match target {
         Target::Amd64 => crate::x64::emit(&mut u)?,
         Target::Arm64 => crate::a64::emit(&mut u)?,
@@ -296,7 +303,7 @@ pub fn build(p: &Program, module: &str, target: Target) -> Result<Built, BuildEr
     let data_base = BASE + align_up(text_end, target.page()) + data_off % target.page();
     let mut at = data_base;
     let mut data = Vec::new();
-    for (d, l) in p.data.iter().zip(&data_labels) {
+    for ((d, l), _) in p.data.iter().zip(&data_labels).zip(&data_reach).filter(|(_, r)| **r) {
         at = align_up(at, d.align);
         data.resize((at - data_base) as usize, 0);
         a.addrs[*l] = Some(at);
@@ -360,7 +367,7 @@ fn listing(a: &Asm, p: &Program, data_labels: &[usize], target: Target, module: 
             }
         }
     }
-    for (d, l) in p.data.iter().zip(data_labels) {
+    for (d, l) in p.data.iter().zip(data_labels).filter(|(_, l)| a.addrs[**l].is_some()) {
         s.push_str(&format!("{}:\n  {:x}  (bytes {})\n", a.names[*l], a.addrs[*l].unwrap(), quote(&d.bytes)));
     }
     s

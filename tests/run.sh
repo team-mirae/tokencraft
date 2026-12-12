@@ -4,19 +4,21 @@ set -u
 T=${1:-target/release/tokencraft}
 fail=0
 say() { printf '%s\n' "$*"; }
+# a file may name the other modules of its program on a line `;; with FILE...`
+with() { sed -n 's/^;; with //p' "$1"; }
 
 # 1. files whose examples must all pass
-for f in examples/core.tc examples/milestone.tc tests/*.tc; do
-  if out=$("$T" test "$f"); then say "ok   $f"; else say "FAIL $f"; say "$out"; fail=1; fi
+for f in examples/core.tc examples/milestone.tc tests/*.tc tests/link/*.tc; do
+  if out=$("$T" test "$f" $(with "$f")); then say "ok   $f"; else say "FAIL $f"; say "$out"; fail=1; fi
 done
 
 # 2. files that must check cleanly, including Surface and patches
-if out=$("$T" check examples/*.tc tests/*.tc); then say "ok   check examples and tests"; else say "FAIL check"; say "$out"; fail=1; fi
+if out=$("$T" check examples/*.tc tests/*.tc tests/link/*.tc); then say "ok   check examples and tests"; else say "FAIL check"; say "$out"; fail=1; fi
 
 # 3. files the checker must reject, with the code named on their first line
-for f in tests/reject/*.tc; do
+for f in tests/reject/*.tc tests/link/reject/*.tc; do
   want=$(sed -n '1s/^;; expect-diag //p' "$f")
-  out=$("$T" check "$f"); st=$?
+  out=$("$T" check "$f" $(with "$f")); st=$?
   got=$(printf '%s\n' "$out" | sed -n '1s/^(diag error \([a-z_]*\) .*/\1/p')
   if [ $st -eq 1 ] && [ "$got" = "$want" ]; then say "ok   $f ($got)"; else say "FAIL $f: want $want, got status $st: $out"; fail=1; fi
 done
@@ -30,10 +32,10 @@ for f in tests/fail/*.tc; do
 done
 
 # 5. tokencraft run: the exit status, standard output and standard error named on the first lines
-for f in examples/milestone.tc tests/run/*.tc; do
+for f in examples/milestone.tc tests/run/*.tc tests/link/app.tc; do
   want=$(sed -n 's/^;; expect-exit //p' "$f"); want=${want:-0}
-  out=$("$T" run "$f" 2> /dev/null); st=$?
-  err=$("$T" run "$f" 2>&1 > /dev/null)
+  out=$("$T" run "$f" $(with "$f") 2> /dev/null); st=$?
+  err=$("$T" run "$f" $(with "$f") 2>&1 > /dev/null)
   ok=1
   [ "$st" = "$want" ] || ok=0
   if grep -q '^;; expect-stderr ' "$f"; then [ "$err" = "$(sed -n 's/^;; expect-stderr //p' "$f")" ] || ok=0; else [ -z "$err" ] || ok=0; fi
@@ -59,6 +61,6 @@ done
 rm -rf "$tmp"
 
 # 7. the lexer is line-local: lexing the file whole or line by line is the same (S2) and the reference recognizer agrees
-python3 reference/tokencraft.py examples/*.tc tests/*.tc tests/run/*.tc tests/build/*.tc > /dev/null || { say "FAIL reference recognizer"; fail=1; }
+python3 reference/tokencraft.py examples/*.tc tests/*.tc tests/run/*.tc tests/build/*.tc tests/link/*.tc tests/link/reject/*.tc > /dev/null || { say "FAIL reference recognizer"; fail=1; }
 
 exit $fail

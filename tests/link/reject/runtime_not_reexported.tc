@@ -1,0 +1,12 @@
+;; expect-diag unknown_global
+;; with tests/link/geometry.tc
+(module @r.runtime_not_reexported
+  (lang 0)
+  (use @t.geometry)
+  (fn @f (params %p ptr) (rets i64) (eff !io !raw)
+    (block ^entry (in %p ptr)
+      (let %a (call @t.geometry.rt.write 1 %p 1))
+      (ret %a)
+    )
+  )
+)

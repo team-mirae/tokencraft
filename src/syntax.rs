@@ -479,7 +479,10 @@ pub enum Item {
 #[derive(Clone, Debug)]
 pub struct Module {
     pub name: String,
+    /// The modules named by `(use`, in order.
+    pub uses: Vec<String>,
     pub items: Vec<Item>,
+    pub line: usize,
 }
 
 pub enum File {
@@ -1180,16 +1183,17 @@ pub fn file(root: &Node) -> R<File> {
                     format!("this tokencraft knows (lang 0) only, not (lang {})", lang),
                 ));
             }
+            let mut uses = Vec::new();
             while c.at_head("use") {
                 let mut u = c.head("use")?;
-                u.global()?;
+                uses.push(u.global()?);
                 u.end()?;
             }
             let mut items = Vec::new();
             while c.more() {
                 items.push(item(c.any_node("an item")?)?);
             }
-            Ok(File::Module(Module { name, items }))
+            Ok(File::Module(Module { name, uses, items, line: root.line() }))
         }
         _ => err(root.line(), "a file is one (module or one (patch"),
     }

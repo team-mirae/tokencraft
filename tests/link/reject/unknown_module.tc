@@ -1,0 +1,11 @@
+;; expect-diag unknown_module
+(module @r.unknown_module
+  (lang 0)
+  (use @t.nowhere)
+  (fn @f (params) (rets i64) (eff)
+    (block ^entry (in)
+      (let %a (call @t.nowhere.area 2 3))
+      (ret %a)
+    )
+  )
+)

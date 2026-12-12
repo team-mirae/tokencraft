@@ -69,6 +69,12 @@ Every subcommand is stateless and prints tokencraft forms on standard output, so
 (summary (file "examples/core.tc") (pass 4) (fail 0) (skip 0))
 ```
 
+A program can span several modules: give every file to the command, and a module that says `(use @m)` may write `@m.item`. `run` and `build` start at `@main` of the first file.
+
+```sh
+tokencraft run tests/link/app.tc tests/link/geometry.tc
+```
+
 `check` exits with status 1 on any diagnostic and `test` on any failing example. Surface functions are checked for grammar only, and their examples are skipped until `tokencraft lower` exists.
 
 `run` starts `(fn @main (params) (rets i32) ...)` in the interpreter. Its standard output and standard error are what the program wrote through the built-in `@rt.write`, and its exit status is the low 8 bits of what `@main` returned: 70 after a trap, with the trap line on standard error. It is the oracle the native backends are compared against.

@@ -20,8 +20,8 @@ use syntax::{Expect, File, Item, Node, Ty};
 const USAGE: &str = "(usage
   (tokencraft check FILE...)
   (tokencraft test [--fuel N] FILE...)
-  (tokencraft run [--fuel N] FILE)
-  (tokencraft build --target amd64|arm64 [-o OUT] [--asm OUT] FILE)
+  (tokencraft run [--fuel N] FILE [MODULE...])
+  (tokencraft build --target amd64|arm64 [-o OUT] [--asm OUT] FILE [MODULE...])
   (tokencraft version))";
 
 fn load(path: &str) -> Result<(File, syntax::Node), Diag> {
@@ -39,14 +39,66 @@ fn load(path: &str) -> Result<(File, syntax::Node), Diag> {
     Ok((syntax::file(&root)?, root))
 }
 
-fn fmt_val(v: Val, t: &Ty, p: &Program) -> String {
+/// What one file given on the command line turned out to be.
+enum Loaded {
+    /// A module: its index in `Set::mods`.
+    Module(usize),
+    Patch,
+    Bad(Diag),
+}
+
+/// Every file of one command, loaded as one program: a module may use any other module of the set.
+struct Set {
+    mods: Vec<syntax::Module>,
+    /// The file each module came from.
+    files: Vec<String>,
+    /// One entry per file given, in order.
+    loaded: Vec<Loaded>,
+}
+
+impl Set {
+    fn load(files: &[String]) -> Set {
+        let mut set = Set { mods: vec![], files: vec![], loaded: vec![] };
+        for f in files {
+            set.loaded.push(match load(f) {
+                Err(d) => Loaded::Bad(d),
+                Ok((File::Patch, _)) => Loaded::Patch,
+                Ok((File::Module(m), _)) => {
+                    set.mods.push(m);
+                    set.files.push(f.clone());
+                    Loaded::Module(set.mods.len() - 1)
+                }
+            });
+        }
+        set
+    }
+    fn check(&self) -> check::Checked {
+        check::check(&self.mods.iter().collect::<Vec<_>>())
+    }
+    /// For commands that need the whole program sound: every problem as a rendered line, the
+    /// root module being the first file given.
+    fn problems(&self, c: &check::Checked, files: &[String]) -> Vec<String> {
+        let mut out = vec![];
+        for (f, l) in files.iter().zip(&self.loaded) {
+            match l {
+                Loaded::Bad(d) => out.push(d.render(f)),
+                Loaded::Patch => out.push(Diag::new("not_a_module", "", 1, "a patch is not a module").render(f)),
+                Loaded::Module(_) => {}
+            }
+        }
+        out.extend(c.diags.iter().map(|(m, d)| d.render(&self.files[*m])));
+        out
+    }
+}
+
+fn fmt_val(v: Val, t: &Ty, p: &Program, m: usize) -> String {
     match v {
         Val::I(x) => sx(x, t.int_width().unwrap_or(64)).to_string(),
         Val::P(x) => x.to_string(),
         Val::B(b) => b.to_string(),
         Val::F32(b) => fmt_float(f32::from_bits(b) as f64, format!("{:?}", f32::from_bits(b))),
         Val::F64(b) => fmt_float(f64::from_bits(b), format!("{:?}", f64::from_bits(b))),
-        Val::Fn(c) => format!("(fnref @{})", p.callee_name(c)),
+        Val::Fn(c) => format!("(fnref @{})", p.callee_name(c, m)),
     }
 }
 
@@ -72,7 +124,7 @@ fn fmt_float(f: f64, dbg: String) -> String {
 }
 
 /// An example argument or expected value: a literal, a const, or (fnref @f).
-fn example_val(n: &Node, t: &Ty, p: &Program) -> Result<Val, String> {
+fn example_val(n: &Node, t: &Ty, p: &Program, m: usize) -> Result<Val, String> {
     let op = match n {
         Node::Atom { tok, line } => match tok {
             Tok::Int(s) => syntax::Operand::Int(syntax::parse_int(s, *line).map_err(|d| d.msg)?),
@@ -82,8 +134,8 @@ fn example_val(n: &Node, t: &Ty, p: &Program) -> Result<Val, String> {
             Tok::Word(w) if w == "inf" => syntax::Operand::Inf,
             Tok::Word(w) if w == "nan" => syntax::Operand::Nan,
             Tok::Global(g) => {
-                return match p.globals.get(g) {
-                    Some(Global::Const(ct, v)) if ct == t => Ok(*v),
+                return match p.resolve(m, g) {
+                    Ok(Global::Const(ct, v)) if ct == t => Ok(*v),
                     _ => Err(format!("@{} is not a const of type {}", g, t)),
                 }
             }
@@ -91,17 +143,19 @@ fn example_val(n: &Node, t: &Ty, p: &Program) -> Result<Val, String> {
         },
         Node::List { kw, kids, .. } if kw == "fnref" => {
             let c = match kids.as_slice() {
-                [Node::Atom { tok: Tok::Global(g), .. }] => match p.globals.get(g) {
-                    Some(Global::Fn(i)) => Callee::Fn(*i),
-                    Some(Global::Ext(i)) => Callee::Ext(*i),
-                    Some(Global::Rt(i)) => Callee::Rt(*i),
+                [Node::Atom { tok: Tok::Global(g), .. }] => match p.resolve(m, g) {
+                    Ok(Global::Fn(i)) => Callee::Fn(*i),
+                    Ok(Global::Ext(i)) => Callee::Ext(*i),
+                    Ok(Global::Rt(i)) => Callee::Rt(*i),
                     _ => return Err(format!("@{} is not a function", g)),
                 },
                 _ => return Err("(fnref takes one @function".into()),
             };
             return match t {
                 Ty::Fn(ft) if ft == p.callee_fnty(c) => Ok(Val::Fn(c)),
-                _ => Err(format!("(fnref @{}) is {}, not {}", p.callee_name(c), Ty::Fn(p.callee_fnty(c).clone()), t)),
+                _ => {
+                    Err(format!("(fnref @{}) is {}, not {}", p.callee_name(c, m), Ty::Fn(p.callee_fnty(c).clone()), t))
+                }
             };
         }
         Node::List { kw, .. } => {
@@ -112,46 +166,56 @@ fn example_val(n: &Node, t: &Ty, p: &Program) -> Result<Val, String> {
 }
 
 fn cmd_check(files: &[String]) -> i32 {
+    let set = Set::load(files);
+    let c = set.check();
     let mut status = 0;
-    for f in files {
-        match load(f) {
-            Err(d) => {
+    for (f, l) in files.iter().zip(&set.loaded) {
+        let k = match l {
+            Loaded::Bad(d) => {
                 println!("{}", d.render(f));
                 status = 1;
+                continue;
             }
-            Ok((File::Patch, _)) => println!("(ok (file {}) (patch))", quote(f.as_bytes())),
-            Ok((File::Module(m), _)) => {
-                let c = check::check(&m);
-                for d in &c.diags {
-                    println!("{}", d.render(f));
-                }
-                for s in &c.surface_fns {
-                    println!(
-                        "(note surface_not_checked (at @{}/@{}) (msg \"grammar checked; types and effects of Surface are checked once tokencraft lower exists\"))",
-                        m.name, s
-                    );
-                }
-                if c.diags.is_empty() {
-                    println!("(ok (file {}) (items {}))", quote(f.as_bytes()), m.items.len());
-                } else {
-                    status = 1;
-                }
+            Loaded::Patch => {
+                println!("(ok (file {}) (patch))", quote(f.as_bytes()));
+                continue;
             }
+            Loaded::Module(k) => *k,
+        };
+        let m = &set.mods[k];
+        let mut clean = true;
+        for (_, d) in c.diags.iter().filter(|(mi, _)| *mi == k) {
+            println!("{}", d.render(f));
+            clean = false;
+        }
+        for (_, s) in c.surface_fns.iter().filter(|(mi, _)| *mi == k) {
+            println!(
+                "(note surface_not_checked (at @{}/@{}) (msg \"grammar checked; types and effects of Surface are checked once tokencraft lower exists\"))",
+                m.name, s
+            );
+        }
+        if clean {
+            println!("(ok (file {}) (items {}))", quote(f.as_bytes()), m.items.len());
+        } else {
+            status = 1;
         }
     }
     status
 }
 
 fn cmd_test(files: &[String], fuel: u64) -> i32 {
+    let set = Set::load(files);
+    let c = set.check();
+    let p = &c.program;
     let mut status = 0;
-    for f in files {
-        let m = match load(f) {
-            Err(d) => {
+    for (f, l) in files.iter().zip(&set.loaded) {
+        let mi = match l {
+            Loaded::Bad(d) => {
                 println!("{}", d.render(f));
                 status = 1;
                 continue;
             }
-            Ok((File::Patch, _)) => {
+            Loaded::Patch => {
                 println!(
                     "(diag error not_a_module (at @) (file {}) (line 1) (msg \"a patch has no examples to run\"))",
                     quote(f.as_bytes())
@@ -159,17 +223,16 @@ fn cmd_test(files: &[String], fuel: u64) -> i32 {
                 status = 1;
                 continue;
             }
-            Ok((File::Module(m), _)) => m,
+            Loaded::Module(k) => *k,
         };
-        let c = check::check(&m);
-        if !c.diags.is_empty() {
-            for d in &c.diags {
+        let m = &set.mods[mi];
+        if c.diags.iter().any(|(k, _)| *k == mi) {
+            for (_, d) in c.diags.iter().filter(|(k, _)| *k == mi) {
                 println!("{}", d.render(f));
             }
             status = 1;
             continue;
         }
-        let p = &c.program;
         let (mut pass, mut fail, mut skip) = (0, 0, 0);
         let mut k = 0;
         for it in &m.items {
@@ -180,10 +243,10 @@ fn cmd_test(files: &[String], fuel: u64) -> i32 {
             let path = format!("@{}/example/{}", m.name, k);
             k += 1;
             let head = format!("{} (fn @{})", path, target);
-            let fi = match p.globals.get(target) {
-                Some(Global::Fn(i)) => *i,
+            let fi = match p.resolve(mi, target) {
+                Ok(Global::Fn(i)) => *i,
                 _ => {
-                    println!("(fail {} (msg \"@{} is not a function of this module\"))", head, target);
+                    println!("(fail {} (msg \"@{} is not a function this module can name\"))", head, target);
                     fail += 1;
                     continue;
                 }
@@ -198,16 +261,19 @@ fn cmd_test(files: &[String], fuel: u64) -> i32 {
             let built: Result<Vec<Val>, String> = if args.len() != ft.params.len() {
                 Err(format!("@{} takes {} arguments, the example gives {}", target, ft.params.len(), args.len()))
             } else {
-                args.iter().zip(&ft.params).map(|(n, t)| example_val(n, t, p)).collect()
+                args.iter().zip(&ft.params).map(|(n, t)| example_val(n, t, p, mi)).collect()
             };
             let want: Result<Option<Vec<Val>>, String> = match expect {
                 Expect::Trap(_) => Ok(None),
                 Expect::Vals(vs) if vs.len() != ft.rets.len() => {
                     Err(format!("@{} returns {} values, the example expects {}", target, ft.rets.len(), vs.len()))
                 }
-                Expect::Vals(vs) => {
-                    vs.iter().zip(&ft.rets).map(|(n, t)| example_val(n, t, p)).collect::<Result<Vec<_>, _>>().map(Some)
-                }
+                Expect::Vals(vs) => vs
+                    .iter()
+                    .zip(&ft.rets)
+                    .map(|(n, t)| example_val(n, t, p, mi))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(Some),
             };
             let (argv, want) = match (built, want) {
                 (Ok(a), Ok(w)) => (a, w),
@@ -219,17 +285,19 @@ fn cmd_test(files: &[String], fuel: u64) -> i32 {
             };
             let mut want_text = match (expect, &want) {
                 (Expect::Trap(code), _) => format!("(trap {})", code),
-                (_, Some(w)) => w.iter().zip(&ft.rets).map(|(v, t)| fmt_val(*v, t, p)).collect::<Vec<_>>().join(" "),
+                (_, Some(w)) => {
+                    w.iter().zip(&ft.rets).map(|(v, t)| fmt_val(*v, t, p, mi)).collect::<Vec<_>>().join(" ")
+                }
                 _ => unreachable!(),
             };
             let mut mach = Machine::new(p, fuel);
             let out = mach.run(Callee::Fn(fi), argv);
             let (mut ok, mut got) = match (&out, expect, &want) {
                 (Outcome::Ok(vs), _, Some(w)) => {
-                    (vs == w, vs.iter().zip(&ft.rets).map(|(v, t)| fmt_val(*v, t, p)).collect::<Vec<_>>().join(" "))
+                    (vs == w, vs.iter().zip(&ft.rets).map(|(v, t)| fmt_val(*v, t, p, mi)).collect::<Vec<_>>().join(" "))
                 }
                 (Outcome::Ok(vs), _, None) => {
-                    (false, vs.iter().zip(&ft.rets).map(|(v, t)| fmt_val(*v, t, p)).collect::<Vec<_>>().join(" "))
+                    (false, vs.iter().zip(&ft.rets).map(|(v, t)| fmt_val(*v, t, p, mi)).collect::<Vec<_>>().join(" "))
                 }
                 (Outcome::Trap { code, msg, path }, Expect::Trap(w), _) => {
                     (code == w, format!("(trap {} {} (at {}))", code, quote(msg), path))
@@ -280,35 +348,23 @@ fn cmd_test(files: &[String], fuel: u64) -> i32 {
     status
 }
 
-/// Runs @main under the interpreter. Standard output and error carry only what the program wrote,
+/// Runs @main of the first file under the interpreter; the other files are modules it may use. Standard output and error carry only what the program wrote,
 /// then one line on standard error if it did not return. This is the oracle for the backends.
-fn cmd_run(f: &str, fuel: u64) -> i32 {
-    let m = match load(f) {
-        Err(d) => {
-            eprintln!("{}", d.render(f));
-            return 1;
-        }
-        Ok((File::Patch, _)) => {
-            eprintln!(
-                "(diag error not_a_module (at @) (file {}) (line 1) (msg \"a patch has no @main to run\"))",
-                quote(f.as_bytes())
-            );
-            return 1;
-        }
-        Ok((File::Module(m), _)) => m,
-    };
-    let c = check::check(&m);
-    if !c.diags.is_empty() {
-        for d in &c.diags {
-            eprintln!("{}", d.render(f));
+fn cmd_run(files: &[String], fuel: u64) -> i32 {
+    let set = Set::load(files);
+    let c = set.check();
+    let problems = set.problems(&c, files);
+    if !problems.is_empty() {
+        for line in problems {
+            eprintln!("{}", line);
         }
         return 1;
     }
     let p = &c.program;
-    let fi = match check::entry(p) {
+    let fi = match check::entry(p, 0) {
         Ok(i) => i,
         Err(msg) => {
-            eprintln!("{}", Diag::new("no_main", format!("@{}", m.name), 1, msg).render(f));
+            eprintln!("{}", Diag::new("no_main", format!("@{}", set.mods[0].name), 1, msg).render(&files[0]));
             return 1;
         }
     };
@@ -345,31 +401,20 @@ fn cmd_run(f: &str, fuel: u64) -> i32 {
     }
 }
 
-/// Compiles a Core module to a static Linux executable. It writes the executable only where -o
+/// Compiles the first file, with the other files as modules it may use, to a static Linux executable. It writes the executable only where -o
 /// says and the assembly listing only where --asm says; without either it just reports.
-fn cmd_build(f: &str, target: build::Target, out: Option<&str>, asm: Option<&str>) -> i32 {
-    let m = match load(f) {
-        Err(d) => {
-            println!("{}", d.render(f));
-            return 1;
-        }
-        Ok((File::Patch, _)) => {
-            println!(
-                "(diag error not_a_module (at @) (file {}) (line 1) (msg \"a patch has nothing to build\"))",
-                quote(f.as_bytes())
-            );
-            return 1;
-        }
-        Ok((File::Module(m), _)) => m,
-    };
-    let c = check::check(&m);
-    if !c.diags.is_empty() {
-        for d in &c.diags {
-            println!("{}", d.render(f));
+fn cmd_build(files: &[String], target: build::Target, out: Option<&str>, asm: Option<&str>) -> i32 {
+    let f = &files[0];
+    let set = Set::load(files);
+    let c = set.check();
+    let problems = set.problems(&c, files);
+    if !problems.is_empty() {
+        for line in problems {
+            println!("{}", line);
         }
         return 1;
     }
-    let b = match build::build(&c.program, &m.name, target) {
+    let b = match build::build(&c.program, 0, target) {
         Ok(b) => b,
         Err(e) => {
             println!("{}", Diag::new(e.code, e.path, e.line, e.msg).render(f));
@@ -452,11 +497,13 @@ fn main() {
                     },
                     "-o" => out = it.next(),
                     "--asm" => asm = it.next(),
-                    _ => files.push(a),
+                    _ => files.push(a.clone()),
                 }
             }
-            match (target, files.as_slice()) {
-                (Some(t), [f]) if !bad => cmd_build(f, t, out.map(|s| s.as_str()), asm.map(|s| s.as_str())),
+            match target {
+                Some(t) if !bad && !files.is_empty() => {
+                    cmd_build(&files, t, out.map(|s| s.as_str()), asm.map(|s| s.as_str()))
+                }
                 _ => {
                     println!("{}", USAGE);
                     2
@@ -464,7 +511,7 @@ fn main() {
             }
         }
         Some("run") => match fuel_and_files(&args[1..]) {
-            Some((fuel, files)) if files.len() == 1 => cmd_run(&files[0], fuel),
+            Some((fuel, files)) if !files.is_empty() => cmd_run(&files, fuel),
             _ => {
                 println!("{}", USAGE);
                 2

@@ -1,0 +1,12 @@
+;; expect-diag unknown_global
+;; with tests/link/geometry.tc
+(module @r.missing_item
+  (lang 0)
+  (use @t.geometry)
+  (fn @f (params) (rets i64) (eff)
+    (block ^entry (in)
+      (let %a (call @t.geometry.volume 2 3))
+      (ret %a)
+    )
+  )
+)
