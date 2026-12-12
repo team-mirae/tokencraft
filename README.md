@@ -87,7 +87,7 @@ Heap memory and containers come from four modules written in tokencraft. They ar
 | `@std.list` | A doubly linked list whose nodes keep their address |
 | `@std.map` | A hash map with a fixed hash that is walked in the order keys were put, so output never depends on the machine |
 
-The developer does not manage memory: a program allocates and never frees. The toolchain watches for what can go wrong instead. Every program has a memory budget, 1 GiB unless `--mem N` says otherwise, enforced identically by the interpreter and by a binary, so a program that allocates without end stops with one line that names the instruction that asked:
+The developer handles memory and the toolchain shows where: nothing is freed singly and nothing is reclaimed behind a program's back, so its memory use is the same on every machine. Every program has a memory budget, 1 GiB unless `--mem N` says otherwise, enforced identically by the interpreter and by a binary, so a program that allocates without end stops with one line that names the instruction that asked:
 
 ```lisp
 (trap 5 "out of memory" (at @std.arena/@grow/^full/0) (from @std.arena/@alloc/^grow/0 @std.vec/@reserve/^copy/2 @std.vec/@extend/^entry/0 @std.vec/@push/^entry/0 @r.runaway/@remember/^entry/2 @r.runaway/@main/^loop/0))
