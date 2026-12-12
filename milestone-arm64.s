@@ -150,14 +150,14 @@ demo.milestone.put_u64:
   4002bc  fd 7b c1 a8                     ldp x29, x30, [sp], #16
   4002c0  c0 03 5f d6                     ret
 .Ltrap:
-  4002c4  01 00 00 90                     adrp x1, .trap_line_0
-  4002c8  21 d0 10 91                     add x1, x1, :lo12:.trap_line_0
-  4002cc  62 08 80 d2                     movz x2, #0x43
+  4002c4  01 00 00 90                     adrp x1, .trap_line_4
+  4002c8  21 64 16 91                     add x1, x1, :lo12:.trap_line_4
+  4002cc  22 08 80 d2                     movz x2, #0x41
   4002d0  53 00 00 14                     b tokencraft_rt_trap
 .Ltrap:
-  4002d4  01 00 00 90                     adrp x1, .trap_line_1
-  4002d8  21 dc 11 91                     add x1, x1, :lo12:.trap_line_1
-  4002dc  62 08 80 d2                     movz x2, #0x43
+  4002d4  01 00 00 90                     adrp x1, .trap_line_5
+  4002d8  21 68 17 91                     add x1, x1, :lo12:.trap_line_5
+  4002dc  22 08 80 d2                     movz x2, #0x41
   4002e0  4f 00 00 14                     b tokencraft_rt_trap
 demo.milestone.main:
   4002e4  fd 7b bf a9                     stp x29, x30, [sp, #-16]!
@@ -166,7 +166,7 @@ demo.milestone.main:
 .Lentry:
   ;; @demo.milestone/@main/^entry/0
   4002f0  89 00 00 90                     adrp x9, demo.milestone.last
-  4002f4  29 01 13 91                     add x9, x9, :lo12:demo.milestone.last
+  4002f4  29 81 1b 91                     add x9, x9, :lo12:demo.milestone.last
   4002f8  a9 83 1f f8                     stur x9, [x29, #-8]
   ;; @demo.milestone/@main/^entry/1
   4002fc  aa 83 5f f8                     ldur x10, [x29, #-8]
@@ -197,7 +197,7 @@ demo.milestone.main:
   400340  95 ff ff 97                     bl demo.milestone.put_u64
   ;; @demo.milestone/@main/^print/2
   400344  89 00 00 90                     adrp x9, demo.milestone.bang
-  400348  29 21 13 91                     add x9, x9, :lo12:demo.milestone.bang
+  400348  29 a1 1b 91                     add x9, x9, :lo12:demo.milestone.bang
   40034c  a9 03 1e f8                     stur x9, [x29, #-32]
   ;; @demo.milestone/@main/^print/3
   400350  20 00 80 d2                     movz x0, #0x1
@@ -209,7 +209,7 @@ demo.milestone.main:
   400364  8c ff ff 97                     bl demo.milestone.put_u64
   ;; @demo.milestone/@main/^print/5
   400368  89 00 00 90                     adrp x9, demo.milestone.newline
-  40036c  29 31 13 91                     add x9, x9, :lo12:demo.milestone.newline
+  40036c  29 b1 1b 91                     add x9, x9, :lo12:demo.milestone.newline
   400370  a9 83 1d f8                     stur x9, [x29, #-40]
   ;; @demo.milestone/@main/^print/6
   400374  20 00 80 d2                     movz x0, #0x1
@@ -267,20 +267,117 @@ rt.write:
 .Ldone:
   400418  c0 03 5f d6                     ret
 tokencraft_rt_trap:
-  ;; x1 = the trap line, x2 = its length: write it to standard error, exit with status 70
+  ;; x1 = the start of the trap line, x2 = its length, x29 = the frame that trapped
   40041c  40 00 80 d2                     movz x0, #0x2
   400420  08 08 80 d2                     movz x8, #0x40
   400424  01 00 00 d4                     svc #0
-  400428  c0 08 80 d2                     movz x0, #0x46
-  40042c  c8 0b 80 d2                     movz x8, #0x5e
-  400430  01 00 00 d4                     svc #0
-.trap_line_0:
-  400434  (bytes "(trap 1 \"division by zero\" (at @demo.milestone/@put_u64/^digit/0))\n")
-.trap_line_1:
-  400477  (bytes "(trap 1 \"division by zero\" (at @demo.milestone/@put_u64/^digit/1))\n")
+  400428  f3 03 1d aa                     mov x19, x29
+  40042c  14 00 80 d2                     movz x20, #0x0
+.Lframe:
+  400430  69 06 40 f9                     ldr x9, [x19, #8]
+  400434  15 00 00 90                     adrp x21, tokencraft_rt_sites
+  400438  b5 d2 13 91                     add x21, x21, :lo12:tokencraft_rt_sites
+.Lscan:
+  40043c  aa 02 40 f9                     ldr x10, [x21, #0]
+  400440  aa 03 00 b4                     cbz x10, .Lend
+  400444  5f 01 09 eb                     cmp x10, x9
+  400448  60 00 00 54                     b.eq .Lfound
+  40044c  b5 62 00 91                     add x21, x21, #24
+  400450  fb ff ff 17                     b .Lscan
+.Lfound:
+  400454  f4 00 00 b5                     cbnz x20, .Lnamed
+  400458  01 00 00 90                     adrp x1, .piece_0
+  40045c  21 30 16 91                     add x1, x1, :lo12:.piece_0
+  400460  c2 00 80 d2                     movz x2, #0x6
+  400464  40 00 80 d2                     movz x0, #0x2
+  400468  08 08 80 d2                     movz x8, #0x40
+  40046c  01 00 00 d4                     svc #0
+.Lnamed:
+  400470  9f 42 00 f1                     cmp x20, #16
+  400474  20 01 00 54                     b.eq .Lmore
+  400478  a1 06 40 f9                     ldr x1, [x21, #8]
+  40047c  a2 0a 40 f9                     ldr x2, [x21, #16]
+  400480  40 00 80 d2                     movz x0, #0x2
+  400484  08 08 80 d2                     movz x8, #0x40
+  400488  01 00 00 d4                     svc #0
+  40048c  94 06 00 91                     add x20, x20, #1
+  400490  73 02 40 f9                     ldr x19, [x19, #0]
+  400494  e7 ff ff 17                     b .Lframe
+.Lmore:
+  400498  01 00 00 90                     adrp x1, .piece_1
+  40049c  21 48 16 91                     add x1, x1, :lo12:.piece_1
+  4004a0  82 00 80 d2                     movz x2, #0x4
+  4004a4  40 00 80 d2                     movz x0, #0x2
+  4004a8  08 08 80 d2                     movz x8, #0x40
+  4004ac  01 00 00 d4                     svc #0
+  4004b0  02 00 00 14                     b .Lclose
+.Lend:
+  4004b4  f4 00 00 b4                     cbz x20, .Llast
+.Lclose:
+  4004b8  01 00 00 90                     adrp x1, .piece_2
+  4004bc  21 58 16 91                     add x1, x1, :lo12:.piece_2
+  4004c0  22 00 80 d2                     movz x2, #0x1
+  4004c4  40 00 80 d2                     movz x0, #0x2
+  4004c8  08 08 80 d2                     movz x8, #0x40
+  4004cc  01 00 00 d4                     svc #0
+.Llast:
+  4004d0  01 00 00 90                     adrp x1, .piece_3
+  4004d4  21 5c 16 91                     add x1, x1, :lo12:.piece_3
+  4004d8  42 00 80 d2                     movz x2, #0x2
+  4004dc  40 00 80 d2                     movz x0, #0x2
+  4004e0  08 08 80 d2                     movz x8, #0x40
+  4004e4  01 00 00 d4                     svc #0
+  4004e8  c0 08 80 d2                     movz x0, #0x46
+  4004ec  c8 0b 80 d2                     movz x8, #0x5e
+  4004f0  01 00 00 d4                     svc #0
+tokencraft_rt_sites:
+  ;; one row per call: the address it returns to, then its path and the path's length
+  4004f4  (word 0x4002b8)
+  4004fc  (word 0x40061b)
+  400504  (word 0x21)
+  40050c  (word 0x400338)
+  400514  (word 0x40063c)
+  40051c  (word 0x1f)
+  400524  (word 0x400344)
+  40052c  (word 0x40065b)
+  400534  (word 0x1f)
+  40053c  (word 0x400360)
+  400544  (word 0x40067a)
+  40054c  (word 0x1f)
+  400554  (word 0x400368)
+  40055c  (word 0x400699)
+  400564  (word 0x1f)
+  40056c  (word 0x400384)
+  400574  (word 0x4006b8)
+  40057c  (word 0x1f)
+  400584  (word 0x0)
+.piece_0:
+  40058c  (bytes " (from")
+.piece_1:
+  400592  (bytes " ...")
+.piece_2:
+  400596  (bytes ")")
+.piece_3:
+  400597  (bytes ")\n")
+.trap_line_4:
+  400599  (bytes "(trap 1 \"division by zero\" (at @demo.milestone/@put_u64/^digit/0)")
+.trap_line_5:
+  4005da  (bytes "(trap 1 \"division by zero\" (at @demo.milestone/@put_u64/^digit/1)")
+.site_0:
+  40061b  (bytes " @demo.milestone/@put_u64/^emit/3")
+.site_1:
+  40063c  (bytes " @demo.milestone/@main/^print/0")
+.site_2:
+  40065b  (bytes " @demo.milestone/@main/^print/1")
+.site_3:
+  40067a  (bytes " @demo.milestone/@main/^print/3")
+.site_4:
+  400699  (bytes " @demo.milestone/@main/^print/4")
+.site_5:
+  4006b8  (bytes " @demo.milestone/@main/^print/6")
 demo.milestone.last:
-  4104c0  (bytes "\x14\x00\x00\x00\x00\x00\x00\x00")
+  4106e0  (bytes "\x14\x00\x00\x00\x00\x00\x00\x00")
 demo.milestone.bang:
-  4104c8  (bytes "! = ")
+  4106e8  (bytes "! = ")
 demo.milestone.newline:
-  4104cc  (bytes "\n")
+  4106ec  (bytes "\n")

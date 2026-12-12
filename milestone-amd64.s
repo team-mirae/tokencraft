@@ -155,12 +155,12 @@ demo.milestone.put_u64:
   4002bb  5d                              pop rbp
   4002bc  c3                              ret
 .Ltrap:
-  4002bd  48 8d 35 60 01 00 00            lea rsi, [rip+.trap_line_0]
-  4002c4  ba 43 00 00 00                  mov edx, 67
+  4002bd  48 8d 35 d8 02 00 00            lea rsi, [rip+.trap_line_4]
+  4002c4  ba 41 00 00 00                  mov edx, 65
   4002c9  e9 3e 01 00 00                  jmp tokencraft_rt_trap
 .Ltrap:
-  4002ce  48 8d 35 92 01 00 00            lea rsi, [rip+.trap_line_1]
-  4002d5  ba 43 00 00 00                  mov edx, 67
+  4002ce  48 8d 35 08 03 00 00            lea rsi, [rip+.trap_line_5]
+  4002d5  ba 41 00 00 00                  mov edx, 65
   4002da  e9 2d 01 00 00                  jmp tokencraft_rt_trap
 demo.milestone.main:
   4002df  55                              push rbp
@@ -168,7 +168,7 @@ demo.milestone.main:
   4002e3  48 83 ec 30                     sub rsp, 48
 .Lentry:
   ;; @demo.milestone/@main/^entry/0
-  4002e7  48 8d 05 c2 11 00 00            lea rax, [rip+demo.milestone.last]
+  4002e7  48 8d 05 f2 13 00 00            lea rax, [rip+demo.milestone.last]
   4002ee  48 89 45 f8                     mov [rbp-8], rax
   ;; @demo.milestone/@main/^entry/1
   4002f2  48 8b 4d f8                     mov rcx, [rbp-8]
@@ -200,7 +200,7 @@ demo.milestone.main:
   40033a  48 8b 7d f8                     mov rdi, [rbp-8]
   40033e  e8 51 fe ff ff                  call demo.milestone.put_u64
   ;; @demo.milestone/@main/^print/2
-  400343  48 8d 05 6e 11 00 00            lea rax, [rip+demo.milestone.bang]
+  400343  48 8d 05 9e 13 00 00            lea rax, [rip+demo.milestone.bang]
   40034a  48 89 45 e0                     mov [rbp-32], rax
   ;; @demo.milestone/@main/^print/3
   40034e  bf 01 00 00 00                  mov edi, 1
@@ -211,7 +211,7 @@ demo.milestone.main:
   400361  48 8b 7d e8                     mov rdi, [rbp-24]
   400365  e8 2a fe ff ff                  call demo.milestone.put_u64
   ;; @demo.milestone/@main/^print/5
-  40036a  48 8d 05 4b 11 00 00            lea rax, [rip+demo.milestone.newline]
+  40036a  48 8d 05 7b 13 00 00            lea rax, [rip+demo.milestone.newline]
   400371  48 89 45 d8                     mov [rbp-40], rax
   ;; @demo.milestone/@main/^print/6
   400375  bf 01 00 00 00                  mov edi, 1
@@ -267,20 +267,115 @@ rt.write:
 .Ldone:
   40040b  c3                              ret
 tokencraft_rt_trap:
-  ;; rsi = the trap line, rdx = its length: write it to standard error, exit with status 70
+  ;; rsi = the start of the trap line, rdx = its length, rbp = the frame that trapped
   40040c  bf 02 00 00 00                  mov edi, 2
   400411  b8 01 00 00 00                  mov eax, 1
   400416  0f 05                           syscall
-  400418  bf 46 00 00 00                  mov edi, 70
-  40041d  b8 e7 00 00 00                  mov eax, 231
-  400422  0f 05                           syscall
-.trap_line_0:
-  400424  (bytes "(trap 1 \"division by zero\" (at @demo.milestone/@put_u64/^digit/0))\n")
-.trap_line_1:
-  400467  (bytes "(trap 1 \"division by zero\" (at @demo.milestone/@put_u64/^digit/1))\n")
+  400418  48 89 eb                        mov rbx, rbp
+  40041b  41 b9 00 00 00 00               mov r9d, 0
+.Lframe:
+  400421  48 8b 43 08                     mov rax, [rbx+8]
+  400425  4c 8d 15 cb 00 00 00            lea r10, [rip+tokencraft_rt_sites]
+.Lscan:
+  40042c  49 8b 0a                        mov rcx, [r10]
+  40042f  48 85 c9                        test rcx, rcx
+  400432  0f 84 7a 00 00 00               je .Lend
+  400438  48 39 c1                        cmp rcx, rax
+  40043b  0f 84 09 00 00 00               je .Lfound
+  400441  49 83 c2 18                     add r10, 24
+  400445  e9 e2 ff ff ff                  jmp .Lscan
+.Lfound:
+  40044a  4d 85 c9                        test r9, r9
+  40044d  0f 85 18 00 00 00               jne .Lnamed
+  400453  48 8d 35 35 01 00 00            lea rsi, [rip+.piece_0]
+  40045a  ba 06 00 00 00                  mov edx, 6
+  40045f  bf 02 00 00 00                  mov edi, 2
+  400464  b8 01 00 00 00                  mov eax, 1
+  400469  0f 05                           syscall
+.Lnamed:
+  40046b  49 83 f9 10                     cmp r9, 16
+  40046f  0f 84 20 00 00 00               je .Lmore
+  400475  49 8b 72 08                     mov rsi, [r10+8]
+  400479  49 8b 52 10                     mov rdx, [r10+16]
+  40047d  bf 02 00 00 00                  mov edi, 2
+  400482  b8 01 00 00 00                  mov eax, 1
+  400487  0f 05                           syscall
+  400489  49 83 c1 01                     add r9, 1
+  40048d  48 8b 1b                        mov rbx, [rbx]
+  400490  e9 8c ff ff ff                  jmp .Lframe
+.Lmore:
+  400495  48 8d 35 f9 00 00 00            lea rsi, [rip+.piece_1]
+  40049c  ba 04 00 00 00                  mov edx, 4
+  4004a1  bf 02 00 00 00                  mov edi, 2
+  4004a6  b8 01 00 00 00                  mov eax, 1
+  4004ab  0f 05                           syscall
+  4004ad  e9 09 00 00 00                  jmp .Lclose
+.Lend:
+  4004b2  4d 85 c9                        test r9, r9
+  4004b5  0f 84 18 00 00 00               je .Llast
+.Lclose:
+  4004bb  48 8d 35 d7 00 00 00            lea rsi, [rip+.piece_2]
+  4004c2  ba 01 00 00 00                  mov edx, 1
+  4004c7  bf 02 00 00 00                  mov edi, 2
+  4004cc  b8 01 00 00 00                  mov eax, 1
+  4004d1  0f 05                           syscall
+.Llast:
+  4004d3  48 8d 35 c0 00 00 00            lea rsi, [rip+.piece_3]
+  4004da  ba 02 00 00 00                  mov edx, 2
+  4004df  bf 02 00 00 00                  mov edi, 2
+  4004e4  b8 01 00 00 00                  mov eax, 1
+  4004e9  0f 05                           syscall
+  4004eb  bf 46 00 00 00                  mov edi, 70
+  4004f0  b8 e7 00 00 00                  mov eax, 231
+  4004f5  0f 05                           syscall
+tokencraft_rt_sites:
+  ;; one row per call: the address it returns to, then its path and the path's length
+  4004f7  (word 0x4002b8)
+  4004ff  (word 0x40061e)
+  400507  (word 0x21)
+  40050f  (word 0x400336)
+  400517  (word 0x40063f)
+  40051f  (word 0x1f)
+  400527  (word 0x400343)
+  40052f  (word 0x40065e)
+  400537  (word 0x1f)
+  40053f  (word 0x400361)
+  400547  (word 0x40067d)
+  40054f  (word 0x1f)
+  400557  (word 0x40036a)
+  40055f  (word 0x40069c)
+  400567  (word 0x1f)
+  40056f  (word 0x400388)
+  400577  (word 0x4006bb)
+  40057f  (word 0x1f)
+  400587  (word 0x0)
+.piece_0:
+  40058f  (bytes " (from")
+.piece_1:
+  400595  (bytes " ...")
+.piece_2:
+  400599  (bytes ")")
+.piece_3:
+  40059a  (bytes ")\n")
+.trap_line_4:
+  40059c  (bytes "(trap 1 \"division by zero\" (at @demo.milestone/@put_u64/^digit/0)")
+.trap_line_5:
+  4005dd  (bytes "(trap 1 \"division by zero\" (at @demo.milestone/@put_u64/^digit/1)")
+.site_0:
+  40061e  (bytes " @demo.milestone/@put_u64/^emit/3")
+.site_1:
+  40063f  (bytes " @demo.milestone/@main/^print/0")
+.site_2:
+  40065e  (bytes " @demo.milestone/@main/^print/1")
+.site_3:
+  40067d  (bytes " @demo.milestone/@main/^print/3")
+.site_4:
+  40069c  (bytes " @demo.milestone/@main/^print/4")
+.site_5:
+  4006bb  (bytes " @demo.milestone/@main/^print/6")
 demo.milestone.last:
-  4014b0  (bytes "\x14\x00\x00\x00\x00\x00\x00\x00")
+  4016e0  (bytes "\x14\x00\x00\x00\x00\x00\x00\x00")
 demo.milestone.bang:
-  4014b8  (bytes "! = ")
+  4016e8  (bytes "! = ")
 demo.milestone.newline:
-  4014bc  (bytes "\n")
+  4016ec  (bytes "\n")
