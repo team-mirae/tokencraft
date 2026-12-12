@@ -55,7 +55,10 @@ jobs:
           node web/test.js out/tokencraft.wasm --built out
       - name: Interpreter output
         run: |
-          target/release/tokencraft test examples/core.tc examples/milestone.tc examples/collections.tc tests/*.tc > out/interpreter.txt
+          # one file at a time, so a file's own `;; fuel N` line is honoured as in tests/run.sh
+          for f in examples/core.tc examples/milestone.tc examples/collections.tc tests/*.tc; do
+            target/release/tokencraft test $(sed -n 's/^;; fuel \(.*\)/--fuel \1/p' "$f") "$f" >> out/interpreter.txt
+          done
           target/release/tokencraft run examples/milestone.tc >> out/interpreter.txt
           target/release/tokencraft run examples/collections.tc >> out/interpreter.txt
       - uses: actions/upload-artifact@v4
