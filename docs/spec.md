@@ -694,6 +694,25 @@ The signature scheme Ed25519, as RFC 8032 defines it: the plain scheme, with no 
 - In `public` and `sign` no branch and no address depends on secret data: the ladder takes the same 256 steps for every scalar and swaps by masks. `verify` works on public data only.
 - Traps: code 4 for a negative length.
 
+### `@std.mldsa`
+
+ML-DSA-87, as FIPS 204 defines it: the signature scheme at security category 5. A public key is `@std.mldsa.pk_len` (2592) bytes, a private key `sk_len` (4896), a signature `sig_len` (4627), and the seed and `rnd` 32 bytes each.
+
+| Function | Signature | Behaviour |
+| --- | --- | --- |
+| `@std.mldsa.keygen` | `(params %pk ptr %sk ptr %seed ptr) (rets) (eff !raw !trap)` | Writes the key pair that follows from the 32-byte seed at `seed` |
+| `@std.mldsa.sign` | `(params %sig ptr %sk ptr %msg ptr %n i64 %ctx ptr %ctxlen i64 %rnd ptr) (rets bool) (eff !raw !trap)` | Writes to `sig` the signature of the `n` bytes at `msg` with the context string of `ctxlen` bytes at `ctx`; false, with nothing written, if the context is longer than 255 bytes |
+| `@std.mldsa.verify` | `(params %pk ptr %msg ptr %n i64 %ctx ptr %ctxlen i64 %sig ptr) (rets bool) (eff !raw !trap)` | Whether the 4627 bytes at `sig` are a signature of the message and the context under the public key at `pk` |
+| `@std.mldsa.sign_mu` | `(params %sig ptr %sk ptr %mu ptr %rnd ptr) (rets) (eff !raw !trap)` | The same from the 64-byte message representative at `mu`, which `@std.mldsa.message_hash` writes |
+
+- **The random bytes are the caller's.** `keygen` is the standard's ML-DSA.KeyGen_internal: its seed must be 32 fresh bytes from a good random source, kept as secret as the private key, which follows from it. `sign` takes `rnd`: 32 fresh random bytes give the hedged signature, the standard's default, and 32 zeros give the deterministic one, the same every time for the same key, message and context. A seed from guessable bytes protects nothing; guessable `rnd` costs only the hedge.
+- **`sign` and `verify` are the standard's ML-DSA.Sign and ML-DSA.Verify,** with the context string, which may be empty. The pre-hash variant HashML-DSA is not here.
+- **`verify` refuses what the standard refuses:** a response with a coefficient of 2^19 - 120 or more in size, and hints that are not written the one way `sign` writes them, so a signature cannot be rewritten into another that passes. The lengths of the key and the signature are fixed, and the caller checks them.
+- **A private key is not checked.** `sign` expects the bytes that `keygen` wrote; with others it writes a signature that does not verify.
+- **Signing tries again until the candidate reveals nothing about the key,** about four turns on average and now and then many more. In the interpreter a key takes about 5 million steps, a verification 4 million, and a signature 3 million a turn, so the default `--fuel` covers some thirty turns; a build does all three in a fraction of a second.
+- A call uses up to 150 kB of the stack, most of it the matrix of the public seed.
+- Reduction modulo 8380417 is shifts, masks and a multiplication, and nothing divides. Branches and addresses depend on secret data only where the standard's own procedure does: `keygen` samples the private vectors by rejection, and the number of turns of `sign`, and the hash of a turn that was rejected, depend on the key and the message, as they do in every implementation.
+- Traps: code 4 for a negative length.
 ## The full stack
 
 tokencraft owns every layer from the command line to the bytes of the executable: no LLVM, no system assembler and no system linker. There is no IDE and no language server. The one thing kept for editors is a syntax highlighting grammar in `utils/highlight/`; it is outside the toolchain, and no command reads it. Every tool is a subcommand of one `tokencraft` command-line program, and every subcommand is stateless: it reads only the files and standard input it is given, writes only standard output and the files it is told to write, keeps no cache, daemon or config between runs, and gives the same output for the same input. Agents drive it the way they drive any shell tool. The whole project is open source under the MIT License, copyright Mirae Research, at github.com/team-mirae/tokencraft. That repository's Releases page is the official place to download the toolchain: one archive per host holding the single `tokencraft` binary, built and tested by the release workflow when a version tag is pushed. The last column flags where owning a layer has a real cost.
