@@ -136,4 +136,4 @@ python3 tests/native.py "$(command -v tokencraft)" amd64    # on an x86-64 Linux
 
 ## License
 
-[MIT](LICENSE), copyright 2026 Mirae Research (미래 리서치).
+[MIT](LICENSE), copyright 2026 Mirae Research.
