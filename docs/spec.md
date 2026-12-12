@@ -574,6 +574,24 @@ AES-256 as FIPS 197 defines it, with CTR mode (NIST SP 800-38A) and GCM (NIST SP
 - **Timing: the cipher is table-based.** `encrypt_block`, `decrypt_block` and `expand` look bytes up in the S-box at indices that depend on the key and the data, so on a machine with a data cache their timing can leak them, and this module does not defend against that. GCM's multiplication and tag comparison use no table and no branch on secret data.
 - Traps: code 4 for a negative length, an empty GCM nonce, or a GCM plaintext above 2^36 - 32 bytes.
 
+### `@std.mlkem`
+
+ML-KEM-1024 as FIPS 203 defines it: the key-encapsulation mechanism at security category 5. An encapsulation key is `@std.mlkem.ek_len` (1568) bytes, a decapsulation key `dk_len` (3168), a ciphertext `ct_len` (1568) and a shared secret `ss_len` (32).
+
+| Function | Signature | Behaviour |
+| --- | --- | --- |
+| `@std.mlkem.keygen` | `(params %d ptr %z ptr %ek ptr %dk ptr) (rets) (eff !raw !trap)` | Writes the key pair that follows from the two 32-byte seeds at `d` and `z` |
+| `@std.mlkem.encaps` | `(params %ek ptr %eklen i64 %m ptr %ct ptr %ss ptr) (rets bool) (eff !raw !trap)` | Writes a ciphertext for the key at `ek` and the shared secret it carries, from the 32 bytes at `m`; false, with nothing written, if the key is malformed |
+| `@std.mlkem.decaps` | `(params %dk ptr %dklen i64 %ct ptr %ctlen i64 %ss ptr) (rets bool) (eff !raw !trap)` | Writes the shared secret for the ciphertext at `ct`; false, with nothing written, if the key or a length is malformed |
+| `@std.mlkem.check_ek` | `(params %ek ptr %n i64) (rets bool) (eff !raw)` | Whether the `n` bytes at `ek` are a well-formed encapsulation key |
+| `@std.mlkem.check_dk` | `(params %dk ptr %n i64) (rets bool) (eff !raw !trap)` | Whether the `n` bytes at `dk` are a well-formed decapsulation key |
+
+- **The random bytes are the caller's.** `keygen` and `encaps` are the standard's internal functions, `ML-KEM.KeyGen_internal(d, z)` and `ML-KEM.Encaps_internal(ek, m)`: the same inputs give the same outputs. The seeds `d` and `z` and the message `m` must each be 32 fresh bytes from a good random source, used once and kept secret. A key or a ciphertext made from guessable bytes protects nothing.
+- **The checks are the standard's.** An encapsulation key must be 1568 bytes whose 12-bit numbers are all below 3329. A decapsulation key must be 3168 bytes whose stored hash is the SHA3-256 digest of the encapsulation key inside it, and a ciphertext must be 1568 bytes. The hash check does not show that the secret half of a decapsulation key belongs to the public half.
+- **A wrong ciphertext is not a failure.** `decaps` returns true for any ciphertext of the right length. One that was changed, or made for another key, gives a secret that depends on the key and the ciphertext and matches nobody's: the standard's implicit rejection. The choice between the two secrets is made with a mask after comparing every byte.
+- No branch, no address and no division depends on secret data: reduction modulo 3329 and compression multiply and shift. The branches on data are on public values, in the sampling of the matrix and the checks of the keys.
+- It does not trap on any input of its own; `!trap` is there because `@std.sha3` has it.
+
 ## The full stack
 
 tokencraft owns every layer from the command line to the bytes of the executable: no LLVM, no system assembler and no system linker. There is no IDE and no language server. The one thing kept for editors is a syntax highlighting grammar in `utils/highlight/`; it is outside the toolchain, and no command reads it. Every tool is a subcommand of one `tokencraft` command-line program, and every subcommand is stateless: it reads only the files and standard input it is given, writes only standard output and the files it is told to write, keeps no cache, daemon or config between runs, and gives the same output for the same input. Agents drive it the way they drive any shell tool. The whole project is open source under the MIT License, copyright Mirae Research, at github.com/team-mirae/tokencraft. That repository's Releases page is the official place to download the toolchain: one archive per host holding the single `tokencraft` binary, built and tested by the release workflow when a version tag is pushed. The last column flags where owning a layer has a real cost.
