@@ -402,6 +402,27 @@ A growable array of elements of one size, kept in an arena. A vector is the addr
 - **Only `at` and `pop` are bounds-checked.** Reading through an address past the element it was given for is a `!raw` error like any other.
 - Traps: code 2 for an index out of bounds; code 4 for an element size that is not positive or a negative count; code 5 when the arena has no memory or a size does not fit in 64 bits.
 
+### `@std.list`
+
+A doubly linked list of elements of one size, kept in an arena. A list is the address of its header and a position in it is the address of a node. Address 0 means no node: `first` and `last` return it for an empty list, `next` and `prev` at the ends, so a walk ends on `(eq ptr %n 0)`.
+
+| Function | Signature | Behaviour |
+| --- | --- | --- |
+| `@std.list.new` | `(params %a ptr %elem i64) (rets ptr) (eff !alloc !raw !trap)` | An empty list in arena `a` of elements `elem` bytes long |
+| `@std.list.len` | `(params %l ptr) (rets i64) (eff !raw)` | The number of elements |
+| `@std.list.first`, `last` | `(params %l ptr) (rets ptr) (eff !raw)` | The first or last node, or address 0 |
+| `@std.list.next`, `prev` | `(params %n ptr) (rets ptr) (eff !raw)` | The node after or before `n`, or address 0 |
+| `@std.list.value` | `(params %n ptr) (rets ptr) (eff)` | The address of the element in node `n` |
+| `@std.list.push_back`, `push_front` | `(params %l ptr %x ptr) (rets ptr) (eff !alloc !raw !trap)` | Adds a copy of the element at `x` at that end and returns its node |
+| `@std.list.insert_after`, `insert_before` | `(params %l ptr %at ptr %x ptr) (rets ptr) (eff !alloc !raw !trap)` | Adds a copy of the element at `x` next to node `at` and returns its node |
+| `@std.list.remove` | `(params %l ptr %n ptr) (rets) (eff !raw)` | Takes node `n` out of the list |
+| `@std.list.pop_front`, `pop_back` | `(params %l ptr %out ptr) (rets) (eff !raw !trap)` | Removes the element at that end, copying it to `out`; traps with code 2 when empty |
+
+- **A node's address stays good** until that node is removed, however the list changes around it. This is what the list offers over the vector, whose elements move.
+- **A removed node is used again** by the same list for a later element, so a list that stays the same length takes no more memory from its arena. A removed node's address is dead at once: when removing during a walk, read `next` first.
+- **Nothing checks that a node belongs to the list** it is passed with; that is a `!raw` error like any other.
+- Traps: code 2 for a pop on an empty list; code 4 for an element size that is not positive; code 5 when the arena has no memory.
+
 ## The full stack
 
 tokencraft owns every layer from the command line to the bytes of the executable: no LLVM, no system assembler and no system linker. There is no IDE, editor kit or language server. Every tool is a subcommand of one `tokencraft` command-line program, and every subcommand is stateless: it reads only the files and standard input it is given, writes only standard output and the files it is told to write, keeps no cache, daemon or config between runs, and gives the same output for the same input. Agents drive it the way they drive any shell tool. The whole project is open source under the MIT License, copyright Mirae Research (미래 리서치), at github.com/team-mirae/tokencraft. That repository's Releases page is the official place to download the toolchain: one archive per host holding the single `tokencraft` binary, built and tested by the release workflow when a version tag is pushed. The last column flags where owning a layer has a real cost.

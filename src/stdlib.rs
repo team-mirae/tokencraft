@@ -2,5 +2,8 @@
 //! one file and `(use @std.arena)` needs no path. A file given on the command line with the same
 //! module name takes the place of the built-in one.
 
-pub const MODULES: &[(&str, &str)] =
-    &[("std/arena.tc", include_str!("../std/arena.tc")), ("std/vec.tc", include_str!("../std/vec.tc"))];
+pub const MODULES: &[(&str, &str)] = &[
+    ("std/arena.tc", include_str!("../std/arena.tc")),
+    ("std/vec.tc", include_str!("../std/vec.tc")),
+    ("std/list.tc", include_str!("../std/list.tc")),
+];
