@@ -11,4 +11,5 @@ pub const MODULES: &[(&str, &str)] = &[
     ("std/sha3.tc", include_str!("../std/sha3.tc")),
     ("std/hmac.tc", include_str!("../std/hmac.tc")),
     ("std/hkdf.tc", include_str!("../std/hkdf.tc")),
+    ("std/aes.tc", include_str!("../std/aes.tc")),
 ];

@@ -555,6 +555,25 @@ HKDF as RFC 5869 defines it, over `@std.hmac`, with the same `alg`.
 - **A salt of length 0** is the RFC's default salt of zeros. HKDF does not make randomness: a salt, if wanted, is random bytes the caller brings.
 - Traps: code 4 for a negative length, a bad `alg`, or an `n` above 255 times the hash's length.
 
+### `@std.aes`
+
+AES-256 as FIPS 197 defines it, with CTR mode (NIST SP 800-38A) and GCM (NIST SP 800-38D). A key is 32 bytes; `expand` turns it into a key schedule of `@std.aes.schedule` (240) bytes that the caller owns, aligned to 4, and every other function takes the schedule. A GCM tag is 16 bytes.
+
+| Function | Signature | Behaviour |
+| --- | --- | --- |
+| `@std.aes.expand` | `(params %ks ptr %key ptr) (rets) (eff !raw)` | Writes the key schedule of the 32-byte key to `ks` |
+| `@std.aes.encrypt_block`, `decrypt_block` | `(params %ks ptr %in ptr %out ptr) (rets) (eff !raw)` | Encrypts or decrypts the 16-byte block at `in` to `out` |
+| `@std.aes.ctr` | `(params %ks ptr %counter ptr %in ptr %out ptr %n i64) (rets) (eff !raw !trap)` | CTR mode over the `n` bytes at `in`, starting from the 16-byte counter block at `counter`, which is left at the next unused value |
+| `@std.aes.gcm_seal` | `(params %ks ptr %iv ptr %ivlen i64 %aad ptr %alen i64 %in ptr %n i64 %out ptr %tag ptr) (rets) (eff !raw !trap)` | Encrypts the `n` bytes at `in` to `out` and writes the tag over them and the associated data to `tag` |
+| `@std.aes.gcm_open` | `(params %ks ptr %iv ptr %ivlen i64 %aad ptr %alen i64 %in ptr %n i64 %tag ptr %out ptr) (rets bool) (eff !raw !trap)` | Checks the tag, and only if it is right decrypts the `n` bytes at `in` to `out` and returns true |
+
+- **The nonce is the caller's.** Nothing here is random. A CTR counter block or a GCM nonce used twice under one key breaks the mode: in GCM it gives away the authentication key. A GCM nonce may be any length of at least one byte; 12 bytes is the one the standard recommends.
+- **`gcm_open` writes nothing on a wrong tag,** and compares the whole tag before its one branch on the result.
+- `in` and `out` may be the same address in every function.
+- **The CTR counter** is one 128-bit big-endian number. A message may be passed in several calls if every call but the last is a multiple of 16 bytes long.
+- **Timing: the cipher is table-based.** `encrypt_block`, `decrypt_block` and `expand` look bytes up in the S-box at indices that depend on the key and the data, so on a machine with a data cache their timing can leak them, and this module does not defend against that. GCM's multiplication and tag comparison use no table and no branch on secret data.
+- Traps: code 4 for a negative length, an empty GCM nonce, or a GCM plaintext above 2^36 - 32 bytes.
+
 ## The full stack
 
 tokencraft owns every layer from the command line to the bytes of the executable: no LLVM, no system assembler and no system linker. There is no IDE and no language server. The one thing kept for editors is a syntax highlighting grammar in `utils/highlight/`; it is outside the toolchain, and no command reads it. Every tool is a subcommand of one `tokencraft` command-line program, and every subcommand is stateless: it reads only the files and standard input it is given, writes only standard output and the files it is told to write, keeps no cache, daemon or config between runs, and gives the same output for the same input. Agents drive it the way they drive any shell tool. The whole project is open source under the MIT License, copyright Mirae Research, at github.com/team-mirae/tokencraft. That repository's Releases page is the official place to download the toolchain: one archive per host holding the single `tokencraft` binary, built and tested by the release workflow when a version tag is pushed. The last column flags where owning a layer has a real cost.
