@@ -6,7 +6,7 @@ fail=0
 say() { printf '%s\n' "$*"; }
 
 # 1. files whose examples must all pass
-for f in examples/core.tc tests/*.tc; do
+for f in examples/core.tc examples/milestone.tc tests/*.tc; do
   if out=$("$T" test "$f"); then say "ok   $f"; else say "FAIL $f"; say "$out"; fail=1; fi
 done
 
@@ -29,7 +29,20 @@ for f in tests/fail/*.tc; do
   if [ "$got" = "$want" ]; then say "ok   $f ($got)"; else say "FAIL $f: want '$want', got '$got'"; say "$out"; fail=1; fi
 done
 
-# 5. the lexer is line-local: lexing the file whole or line by line is the same (S2) and the reference recognizer agrees
-python3 reference/tokencraft.py examples/*.tc tests/*.tc > /dev/null || { say "FAIL reference recognizer"; fail=1; }
+# 5. tokencraft run: the exit status, standard output and standard error named on the first lines
+for f in examples/milestone.tc tests/run/*.tc; do
+  want=$(sed -n 's/^;; expect-exit //p' "$f"); want=${want:-0}
+  out=$("$T" run "$f" 2> /dev/null); st=$?
+  err=$("$T" run "$f" 2>&1 > /dev/null)
+  ok=1
+  [ "$st" = "$want" ] || ok=0
+  if grep -q '^;; expect-stderr ' "$f"; then [ "$err" = "$(sed -n 's/^;; expect-stderr //p' "$f")" ] || ok=0; else [ -z "$err" ] || ok=0; fi
+  if grep -q '^;; expect-stdout ' "$f"; then [ "$out" = "$(sed -n 's/^;; expect-stdout //p' "$f")" ] || ok=0; fi
+  if [ $ok -eq 1 ]; then say "ok   run $f (exit $st)"; else say "FAIL run $f: want exit $want, got $st: $out $err"; fail=1; fi
+done
+[ "$("$T" run examples/milestone.tc | tail -n 1)" = "20! = 2432902008176640000" ] || { say "FAIL run examples/milestone.tc: last line"; fail=1; }
+
+# 6. the lexer is line-local: lexing the file whole or line by line is the same (S2) and the reference recognizer agrees
+python3 reference/tokencraft.py examples/*.tc tests/*.tc tests/run/*.tc > /dev/null || { say "FAIL reference recognizer"; fail=1; }
 
 exit $fail

@@ -1,0 +1,9 @@
+;; expect-diag reserved_name
+(module @r.reserved_name
+  (lang 0)
+  (fn @rt.write (params %fd i32 %p ptr %n i64) (rets i64) (eff)
+    (block ^entry (in %fd i32 %p ptr %n i64)
+      (ret %n)
+    )
+  )
+)

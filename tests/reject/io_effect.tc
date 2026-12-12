@@ -1,0 +1,12 @@
+;; expect-diag effect_missing
+(module @r.io_effect
+  (lang 0)
+  (data @msg 1 (bytes "hi"))
+  (fn @f (params) (rets i64) (eff !raw)
+    (block ^entry (in)
+      (let %p (addr @msg))
+      (let %r (call @rt.write 1 %p 2))
+      (ret %r)
+    )
+  )
+)

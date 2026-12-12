@@ -13,6 +13,8 @@ pub const CANON_NAN64: u64 = 0x7ff8_0000_0000_0000;
 pub enum Callee {
     Fn(usize),
     Ext(usize),
+    /// A built-in runtime function: an index into `Program::rt`.
+    Rt(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,27 +206,55 @@ pub enum Global {
     Ext(usize),
     Data(usize),
     Const(Ty, Val),
+    Rt(usize),
 }
+
+/// Names under this prefix belong to the runtime; a module cannot define one.
+pub const RT_PREFIX: &str = "rt.";
+pub const RT_WRITE: usize = 0;
 
 pub struct Program {
     pub fns: Vec<CFn>,
     pub externs: Vec<(String, FnTy)>,
+    pub rt: Vec<(String, FnTy)>,
     pub data: Vec<CData>,
     pub globals: HashMap<String, Global>,
 }
 
 impl Program {
+    /// The built-in runtime functions, in the order `Callee::Rt` indexes them.
+    pub fn runtime() -> Vec<(String, FnTy)> {
+        vec![(
+            "rt.write".to_string(),
+            FnTy {
+                params: vec![Ty::I32, Ty::Ptr, Ty::I64],
+                rets: vec![Ty::I64],
+                effs: vec!["io".to_string(), "raw".to_string()],
+            },
+        )]
+    }
     pub fn callee_fnty(&self, c: Callee) -> &FnTy {
         match c {
             Callee::Fn(i) => &self.fns[i].fnty,
             Callee::Ext(i) => &self.externs[i].1,
+            Callee::Rt(i) => &self.rt[i].1,
         }
     }
     pub fn callee_name(&self, c: Callee) -> &str {
         match c {
             Callee::Fn(i) => &self.fns[i].name,
             Callee::Ext(i) => &self.externs[i].0,
+            Callee::Rt(i) => &self.rt[i].0,
         }
+    }
+}
+
+/// The function `tokencraft run` and `tokencraft build` start: `@main (params) (rets i32)`.
+pub fn entry(p: &Program) -> Result<usize, String> {
+    match p.globals.get("main") {
+        Some(Global::Fn(i)) if p.fns[*i].fnty.params.is_empty() && p.fns[*i].fnty.rets == [Ty::I32] => Ok(*i),
+        Some(Global::Fn(_)) => Err("@main must be (fn @main (params) (rets i32) ...)".into()),
+        _ => Err("this module has no (fn @main (params) (rets i32) ...) to start".into()),
     }
 }
 
@@ -380,6 +410,7 @@ impl<'a> FnCx<'a> {
             Operand::Global(g) => match self.p.globals.get(g) {
                 Some(Global::Fn(i)) => Ok(Callee::Fn(*i)),
                 Some(Global::Ext(i)) => Ok(Callee::Ext(*i)),
+                Some(Global::Rt(i)) => Ok(Callee::Rt(*i)),
                 Some(_) => e("bad_operand", format!("@{} is not a fn or extern", g)),
                 None => e("unknown_global", format!("@{} is not defined in this module", g)),
             },
@@ -728,7 +759,10 @@ pub struct Checked {
 pub fn check(m: &Module) -> Checked {
     let mut diags = Vec::new();
     let mp = format!("@{}", m.name);
-    let mut p = Program { fns: vec![], externs: vec![], data: vec![], globals: HashMap::new() };
+    let mut p = Program { fns: vec![], externs: vec![], rt: Program::runtime(), data: vec![], globals: HashMap::new() };
+    for (i, (name, _)) in p.rt.iter().enumerate() {
+        p.globals.insert(name.clone(), Global::Rt(i));
+    }
     let mut tnames: HashMap<String, usize> = HashMap::new();
     let mut surface_fns = Vec::new();
 
@@ -782,6 +816,14 @@ pub fn check(m: &Module) -> Checked {
             }
             Item::Example { .. } => continue,
         };
+        if name.starts_with(RT_PREFIX) {
+            diags.push(Diag::new(
+                "reserved_name",
+                format!("{}/@{}", mp, name),
+                line,
+                format!("@{} is under @rt., which is reserved for the runtime", name),
+            ));
+        }
         let count = m
             .items
             .iter()

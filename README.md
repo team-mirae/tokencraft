@@ -9,7 +9,7 @@
 
 An agent-first programming language from Mirae Research. Agents write it, read it and patch it; nothing in it has to be human-readable.
 
-> **Status: pre-alpha.** There is no compiler yet. This repository holds the draft language spec and the first part of the toolchain: `tokencraft check` and `tokencraft test`, the reference interpreter for Core.
+> **Status: pre-alpha.** There is no compiler yet. This repository holds the draft language spec and the first part of the toolchain: `tokencraft check`, `tokencraft test` and `tokencraft run`, the reference interpreter for Core.
 
 ## What it is
 
@@ -29,9 +29,9 @@ Compile one tokencraft program for amd64 and arm64 (Linux ELF, static, raw syste
 | --- | --- |
 | [`docs/spec.md`](docs/spec.md) | The draft spec, v0: machine model, Core and Surface, the stateless grammar, the full stack, the first milestone and the decisions. |
 | [`src/`](src/) | The `tokencraft` command, in Rust with no dependencies: line-local lexer, parser, Core checker and interpreter. |
-| [`tests/`](tests/) | Edge cases of every Core operation, programs that must be rejected with a named diagnostic, and the test runner. |
+| [`tests/`](tests/) | Edge cases of every Core operation and of the runtime, programs that must be rejected with a named diagnostic, programs for `tokencraft run` with their exit status, and the test runner. |
 | [`reference/tokencraft.py`](reference/tokencraft.py) | A reference recognizer for the lexical and syntactic grammar, in Python 3 with no dependencies. |
-| [`examples/`](examples/) | A Core module, a Surface module and a patch, all accepted by the recognizer. |
+| [`examples/`](examples/) | A Core module, the milestone program (`milestone.tc`, which prints factorials through `@rt.write`), a Surface module and a patch, all accepted by the recognizer. |
 | [`assets/`](assets/) | The tokencraft mark, lockups, wordmarks and app icons (SVG). |
 
 ## Use it
@@ -40,6 +40,7 @@ Compile one tokencraft program for amd64 and arm64 (Linux ELF, static, raw syste
 cargo build --release
 target/release/tokencraft check examples/core.tc
 target/release/tokencraft test examples/core.tc
+target/release/tokencraft run examples/milestone.tc
 tests/run.sh target/release/tokencraft
 ```
 
@@ -51,6 +52,8 @@ Every subcommand is stateless and prints tokencraft forms on standard output, so
 ```
 
 `check` exits with status 1 on any diagnostic and `test` on any failing example. Surface functions are checked for grammar only, and their examples are skipped until `tokencraft lower` exists.
+
+`run` starts `(fn @main (params) (rets i32) ...)` in the interpreter. Its standard output and standard error are what the program wrote through the built-in `@rt.write`, and its exit status is the low 8 bits of what `@main` returned: 70 after a trap, with the trap line on standard error. It is the oracle the native backends will be compared against.
 
 ## License
 

@@ -1,0 +1,10 @@
+;; expect-exit 1
+;; expect-stderr (diag error no_main (at @r.no_main) (file "tests/run/no_main.tc") (line 1) (msg "@main must be (fn @main (params) (rets i32) ...)"))
+(module @r.no_main
+  (lang 0)
+  (fn @main (params) (rets i64) (eff)
+    (block ^entry (in)
+      (ret 0)
+    )
+  )
+)

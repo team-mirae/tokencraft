@@ -30,7 +30,9 @@ jobs:
       - name: Tests
         run: tests/run.sh target/release/tokencraft
       - name: Interpreter output
-        run: target/release/tokencraft test examples/core.tc tests/ops.tc tests/control.tc > interpreter-${{ matrix.arch }}.txt
+        run: |
+          target/release/tokencraft test examples/core.tc examples/milestone.tc tests/ops.tc tests/control.tc tests/rt.tc > interpreter-${{ matrix.arch }}.txt
+          target/release/tokencraft run examples/milestone.tc >> interpreter-${{ matrix.arch }}.txt
       - uses: actions/upload-artifact@v4
         with:
           name: interpreter-${{ matrix.arch }}

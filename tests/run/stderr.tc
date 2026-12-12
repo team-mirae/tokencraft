@@ -1,0 +1,17 @@
+;; expect-exit 0
+;; expect-stderr to stderr
+;; expect-stdout to stdout
+(module @r.stderr
+  (lang 0)
+  (data @a 1 (bytes "to stdout\n"))
+  (data @b 1 (bytes "to stderr\n"))
+  (fn @main (params) (rets i32) (eff !io !raw)
+    (block ^entry (in)
+      (let %b (addr @b))
+      (do (call @rt.write 2 %b 10))
+      (let %a (addr @a))
+      (do (call @rt.write 1 %a 10))
+      (ret 0)
+    )
+  )
+)

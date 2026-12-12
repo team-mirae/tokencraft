@@ -1,5 +1,6 @@
 //! tokencraft: one stateless command. It reads only the files it is given, writes only
-//! standard output, keeps no cache or config, and gives the same output for the same input.
+//! standard output (and, for `run`, the program's standard error), keeps no cache or config,
+//! and gives the same output for the same input.
 
 mod check;
 mod diag;
@@ -16,6 +17,7 @@ use syntax::{Expect, File, Item, Node, Ty};
 const USAGE: &str = "(usage
   (tokencraft check FILE...)
   (tokencraft test [--fuel N] FILE...)
+  (tokencraft run [--fuel N] FILE)
   (tokencraft version))";
 
 fn load(path: &str) -> Result<(File, syntax::Node), Diag> {
@@ -88,6 +90,7 @@ fn example_val(n: &Node, t: &Ty, p: &Program) -> Result<Val, String> {
                 [Node::Atom { tok: Tok::Global(g), .. }] => match p.globals.get(g) {
                     Some(Global::Fn(i)) => Callee::Fn(*i),
                     Some(Global::Ext(i)) => Callee::Ext(*i),
+                    Some(Global::Rt(i)) => Callee::Rt(*i),
                     _ => return Err(format!("@{} is not a function", g)),
                 },
                 _ => return Err("(fnref takes one @function".into()),
@@ -166,8 +169,8 @@ fn cmd_test(files: &[String], fuel: u64) -> i32 {
         let (mut pass, mut fail, mut skip) = (0, 0, 0);
         let mut k = 0;
         for it in &m.items {
-            let (target, args, expect) = match it {
-                Item::Example { target, args, expect, .. } => (target, args, expect),
+            let (target, args, expect, stdout) = match it {
+                Item::Example { target, args, expect, stdout } => (target, args, expect, stdout),
                 _ => continue,
             };
             let path = format!("@{}/example/{}", m.name, k);
@@ -210,14 +213,14 @@ fn cmd_test(files: &[String], fuel: u64) -> i32 {
                     continue;
                 }
             };
-            let want_text = match (expect, &want) {
+            let mut want_text = match (expect, &want) {
                 (Expect::Trap(code), _) => format!("(trap {})", code),
                 (_, Some(w)) => w.iter().zip(&ft.rets).map(|(v, t)| fmt_val(*v, t, p)).collect::<Vec<_>>().join(" "),
                 _ => unreachable!(),
             };
             let mut mach = Machine::new(p, fuel);
             let out = mach.run(Callee::Fn(fi), argv);
-            let (ok, got) = match (&out, expect, &want) {
+            let (mut ok, mut got) = match (&out, expect, &want) {
                 (Outcome::Ok(vs), _, Some(w)) => {
                     (vs == w, vs.iter().zip(&ft.rets).map(|(v, t)| fmt_val(*v, t, p)).collect::<Vec<_>>().join(" "))
                 }
@@ -247,6 +250,16 @@ fn cmd_test(files: &[String], fuel: u64) -> i32 {
                     continue;
                 }
             };
+            // an example with a (stdout clause also pins what the call wrote to file descriptor 1
+            if let Some(w) = stdout {
+                ok = ok && *w == mach.out;
+                for (text, bytes) in [(&mut want_text, w), (&mut got, &mach.out)] {
+                    if !text.is_empty() {
+                        text.push(' ');
+                    }
+                    text.push_str(&format!("(stdout {})", quote(bytes)));
+                }
+            }
             if ok {
                 println!("(pass {} {})", head, form("got", &got));
                 pass += 1;
@@ -263,6 +276,86 @@ fn cmd_test(files: &[String], fuel: u64) -> i32 {
     status
 }
 
+/// Runs @main under the interpreter. Standard output and error carry only what the program wrote,
+/// then one line on standard error if it did not return. This is the oracle for the backends.
+fn cmd_run(f: &str, fuel: u64) -> i32 {
+    let m = match load(f) {
+        Err(d) => {
+            eprintln!("{}", d.render(f));
+            return 1;
+        }
+        Ok((File::Patch, _)) => {
+            eprintln!(
+                "(diag error not_a_module (at @) (file {}) (line 1) (msg \"a patch has no @main to run\"))",
+                quote(f.as_bytes())
+            );
+            return 1;
+        }
+        Ok((File::Module(m), _)) => m,
+    };
+    let c = check::check(&m);
+    if !c.diags.is_empty() {
+        for d in &c.diags {
+            eprintln!("{}", d.render(f));
+        }
+        return 1;
+    }
+    let p = &c.program;
+    let fi = match check::entry(p) {
+        Ok(i) => i,
+        Err(msg) => {
+            eprintln!("{}", Diag::new("no_main", format!("@{}", m.name), 1, msg).render(f));
+            return 1;
+        }
+    };
+    let mut mach = Machine::new(p, fuel);
+    let out = mach.run(Callee::Fn(fi), vec![]);
+    use std::io::Write;
+    let wrote = std::io::stdout().write_all(&mach.out).and_then(|_| std::io::stdout().flush());
+    let wrote = wrote.and_then(|_| std::io::stderr().write_all(&mach.err));
+    if wrote.is_err() {
+        return 3;
+    }
+    let at = |path: &str| if path.is_empty() { "@".to_string() } else { path.to_string() };
+    match out {
+        Outcome::Ok(vs) => match vs.as_slice() {
+            [Val::I(x)] => (*x & 0xff) as i32,
+            _ => unreachable!(),
+        },
+        Outcome::Trap { code, msg, path } => {
+            eprintln!("(trap {} {} (at {}))", code, quote(&msg), path);
+            70
+        }
+        Outcome::Ub { msg, path } => {
+            eprintln!("(undefined {} (at {}))", quote(msg.as_bytes()), at(&path));
+            3
+        }
+        Outcome::Limit { msg, path } => {
+            eprintln!("(limit {} (at {}))", quote(msg.as_bytes()), at(&path));
+            3
+        }
+        Outcome::Unsupported { msg, path } => {
+            eprintln!("(unsupported {} (at {}))", quote(msg.as_bytes()), at(&path));
+            3
+        }
+    }
+}
+
+/// Splits `[--fuel N] FILE...`; None if the fuel is not a number.
+fn fuel_and_files(args: &[String]) -> Option<(u64, Vec<String>)> {
+    let mut fuel: u64 = 100_000_000;
+    let mut files = vec![];
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--fuel" {
+            fuel = it.next().and_then(|n| n.parse().ok())?;
+        } else {
+            files.push(a.clone());
+        }
+    }
+    Some((fuel, files))
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match args.first().map(|s| s.as_str()) {
@@ -271,28 +364,20 @@ fn main() {
             0
         }
         Some("check") if args.len() > 1 => cmd_check(&args[1..]),
-        Some("test") => {
-            let mut fuel: u64 = 100_000_000;
-            let mut files = vec![];
-            let mut it = args[1..].iter();
-            let mut bad = false;
-            while let Some(a) = it.next() {
-                if a == "--fuel" {
-                    match it.next().and_then(|n| n.parse().ok()) {
-                        Some(n) => fuel = n,
-                        None => bad = true,
-                    }
-                } else {
-                    files.push(a.clone());
-                }
-            }
-            if bad || files.is_empty() {
+        Some("test") => match fuel_and_files(&args[1..]) {
+            Some((fuel, files)) if !files.is_empty() => cmd_test(&files, fuel),
+            _ => {
                 println!("{}", USAGE);
                 2
-            } else {
-                cmd_test(&files, fuel)
             }
-        }
+        },
+        Some("run") => match fuel_and_files(&args[1..]) {
+            Some((fuel, files)) if files.len() == 1 => cmd_run(&files[0], fuel),
+            _ => {
+                println!("{}", USAGE);
+                2
+            }
+        },
         _ => {
             println!("{}", USAGE);
             2

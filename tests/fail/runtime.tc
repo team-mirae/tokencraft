@@ -1,4 +1,4 @@
-;; expect-got undefined undefined limit
+;; expect-got undefined undefined limit undefined undefined stdout
 ;; each example here must fail: the interpreter reports undefined behaviour and runaway loops instead of guessing
 (module @t.fail
   (lang 0)
@@ -50,5 +50,29 @@
   )
   (example @read_past_end (args) (expect 60))
   (example @use_dead_frame (args) (expect 0))
+  (fn @write_past_end (params) (rets i64) (eff !io !raw)
+    (block ^entry (in)
+      (let %p (addr @table))
+      (let %r (call @rt.write 1 %p 25))
+      (ret %r)
+    )
+  )
+  (fn @tail_write_dead_frame (params) (rets i64) (eff !io !raw)
+    ;; a tail call frees the frame first, so the buffer is gone when @rt.write reads it
+    (block ^entry (in)
+      (let %p (stack 8 8))
+      (tail @rt.write 1 %p 8)
+    )
+  )
+  (fn @say_ok (params) (rets) (eff !io !raw)
+    (block ^entry (in)
+      (let %p (addr @table))
+      (do (call @rt.write 1 %p 1))
+      (ret)
+    )
+  )
   (example @spin (args) (expect))
+  (example @write_past_end (args) (expect 25))
+  (example @tail_write_dead_frame (args) (expect 8))
+  (example @say_ok (args) (expect) (stdout "ok"))
 )

@@ -1,0 +1,13 @@
+;; expect-exit 3
+;; expect-stderr (undefined "8 bytes at address 0x10 are outside any live region" (at @r.undefined/@main/^entry/1))
+;; an interpreter-only failure: a real binary would fault or read garbage here
+(module @r.undefined
+  (lang 0)
+  (fn @main (params) (rets i32) (eff !io !raw)
+    (block ^entry (in)
+      (let %p (inttoptr 16))
+      (let %r (call @rt.write 1 %p 8))
+      (ret 0)
+    )
+  )
+)

@@ -1,0 +1,18 @@
+;; expect-exit 70
+;; expect-stderr (trap 1 "division by zero" (at @r.trap/@main/^entry/4))
+;; expect-stdout before
+(module @r.trap
+  (lang 0)
+  (data @msg 1 (bytes "before\n"))
+  (data @zero 4 (word i32 0))
+  (fn @main (params) (rets i32) (eff !io !raw !trap)
+    (block ^entry (in)
+      (let %p (addr @msg))
+      (do (call @rt.write 1 %p 7))
+      (let %z (addr @zero))
+      (let %d (load i32 %z))
+      (let %q (div_s i32 1 %d))
+      (ret %q)
+    )
+  )
+)

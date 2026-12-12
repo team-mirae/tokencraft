@@ -142,7 +142,9 @@ class P:
         else:
             s.head("expect")
             while s.peek()[0] != "CLOSE": s.expr()
-        s.close(); s.close()
+        s.close()
+        if s.at_head("stdout"): s.head("stdout"); s.take("STRING"); s.close()
+        s.close()
     # ---- types
     def type(s):
         k = s.peek()

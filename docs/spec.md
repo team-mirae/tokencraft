@@ -148,7 +148,7 @@ data    = "(data" global int { datum } ")" ;          (* int = alignment *)
 datum   = "(bytes" string ")" | "(zero" int ")" | "(word" type value ")" ;
 const   = "(const" global type value ")" ;
 example = "(example" global "(args" { expr } ")"
-          ( "(expect" { expr } ")" | "(expect_trap" int ")" ) ")" ;
+          ( "(expect" { expr } ")" | "(expect_trap" int ")" ) [ "(stdout" string ")" ] ")" ;
 
 (* Core *)
 block   = "(block" label "(in" { local type } ")" { inst } term ")" ;
@@ -245,6 +245,20 @@ A function declares a set of effects with `(eff ...)`. The checker requires that
 
 A function with `(eff)` is pure: deterministic, cannot trap, and touches no memory except its own frame and the slices it was given. Effects of `extern` items are declared and trusted. Termination is not tracked.
 
+### The runtime
+
+Names under `@rt.` belong to the runtime. They are built in, so every module can call them without a `use` or an `extern`, and a module that defines a name under `@rt.` is rejected with the diagnostic `reserved_name`. A runtime function is an ordinary callee: `call`, `tail`, `fnref` and `calli` all take it, and its effects are checked like any other function's. v0 has one:
+
+| Function | Signature | Behaviour |
+| --- | --- | --- |
+| `@rt.write` | `(params %fd i32 %p ptr %n i64) (rets i64) (eff !io !raw)` | Writes the `n` bytes at `p` to file descriptor `fd` and returns `n` |
+
+`@rt.write` checks its arguments in this order, on every target and in the interpreter alike: an `fd` other than 1 (standard output) or 2 (standard error) returns -9; `n < 0` returns -22; `n = 0` returns 0 without reading memory; otherwise all `n` bytes are written and `n` is returned. The bytes must lie inside one live region, like any `!raw` access. On the targets it is the `write` system call, repeated until every byte is out; if the system refuses, the negated error number is returned.
+
+### The entry point
+
+A program starts at `(fn @main (params) (rets i32) ...)`, which may declare any effects. The low 8 bits of its result are the exit status of the process. `tokencraft run` and `tokencraft build` report `no_main` for a module without one; `check` and `test` do not need it.
+
 ### Control flow and calls
 
 - A function is a list of blocks; the first is the entry block, and its `in` list must equal the `params` list.
@@ -264,6 +278,7 @@ There are three tiers, and no exceptions or unwinding:
 
 - `(pre e)` and `(post e)` take pure boolean Surface expressions. `(out N)` names the Nth return value and `implies` is available. Contracts are checked in every build by default and trap with code 4.
 - `(example @f (args ...) (expect ...))` items are run by `tokencraft test`. They double as documentation an agent can trust, because they are executed.
+- An example may end with `(stdout "...")`, after `expect` or `expect_trap`. The bytes the call wrote to file descriptor 1 must then equal the string exactly; without the clause, output is not compared.
 
 ### Details the interpreter fixes
 
@@ -278,7 +293,10 @@ The reference interpreter (`tokencraft test`) had to decide a few points this dr
 - **`(do ...)`** may discard the results of an operation or call.
 - **Explicit traps** use codes from 100 to 2147483647.
 - **Memory outside `!raw` guarantees:** a load or store outside every live region (a data item, a live frame slot) is undefined behaviour on the targets; the interpreter stops and reports it as `undefined` with the path, instead of guessing a value.
-- **Fuel:** termination is not tracked, so `tokencraft test` stops after a step budget (`--fuel N`, 100 million by default) and reports `limit`.
+- **Fuel:** termination is not tracked, so `tokencraft test` and `tokencraft run` stop after a step budget (`--fuel N`, 100 million by default) and report `limit`. A call to a runtime function is one step.
+- **Captured output:** the interpreter keeps what a program writes in memory, and reports `limit` once standard output and standard error together pass 64 MiB.
+- **`tail` to a runtime function** frees the frame and then acts like a return of the function's results, so a buffer in the caller's own frame is already dead when `@rt.write` reads it.
+- **`tokencraft run`:** runs `@main` and is the oracle the backends are compared against. It writes what the program wrote to standard output and standard error, and exits with the low 8 bits of `@main`'s result. A trap adds the one trap line on standard error and exits with status 70. Failures only the interpreter can see (`undefined`, `limit`, `unsupported`) add one line of the same shape and exit with status 3; a file that does not check prints its diagnostics on standard error and exits with status 1.
 
 ### Surface lowering
 
@@ -324,12 +342,12 @@ tokencraft owns every layer from the command line to the bytes of the executable
 | Formatter | `tokencraft fmt`: the canonical printer and item hashes | Small |
 | Front end | `tokencraft check`: line-local lexer, LL(1) parser, checker for types, effects and S1 to S9; diagnostics come out as forms on standard output | Small |
 | Surface lowering | `tokencraft lower`: prints the Core text that a Surface file rewrites to | Moderate |
-| Core interpreter | `tokencraft test`: the reference semantics; runs `example` items before any backend exists and is the test oracle for the backends | Small |
+| Core interpreter | `tokencraft test` runs `example` items and `tokencraft run` runs `@main`: the reference semantics, before any backend exists, and the test oracle for the backends | Small |
 | Optimiser | Part of `tokencraft build`; none in v0, SSA passes later (constant folding, inlining, dead-code removal) | Code will run slower than C built with LLVM or GCC for a long time; closing that gap is years of work |
 | Code generator | Part of `tokencraft build`: instruction selection and linear-scan register allocation for x86-64 and AArch64 | Moderate |
 | Assembler | Part of `tokencraft build`: encodes instructions to bytes directly; an option prints the assembly as a listing beside the binary | x86-64 encoding is irregular, so it starts with the subset Core uses; AArch64 is regular |
 | Object writer and linker | Part of `tokencraft build`: writes ELF executables on Linux and Mach-O executables on macOS, and links tokencraft modules itself | Calling C through `extern` means reading system object files, archives and shared libraries and writing dynamic-linking tables; macOS on Apple silicon runs only signed executables, so the writer must also produce an ad-hoc code signature |
-| Runtime and OS boundary | Process entry, trap handler, arena allocator and I/O, all in tokencraft | Linux keeps a stable system-call interface, so Linux binaries can skip libc entirely; macOS does not, so macOS binaries must load libSystem dynamically |
+| Runtime and OS boundary | Process entry, trap handler, arena allocator and I/O (`@rt.write` first), all in tokencraft | Linux keeps a stable system-call interface, so Linux binaries can skip libc entirely; macOS does not, so macOS binaries must load libSystem dynamically |
 | Standard library | `@std.*`, written in tokencraft | Grows with use |
 | Debug information | Paths in every trap first; DWARF line tables later so existing debuggers can step through code; no debugger of our own | DWARF is large |
 | Packages | Modules addressed by content hash; `tokencraft fetch` downloads one by hash only when asked, and every other command stays offline | Needs a hosting decision later |
@@ -345,8 +363,8 @@ Scope, kept as small as the goal allows:
 
 - **Language:** Core only. Surface, the optimiser and `extern` wait.
 - **Targets:** Linux ELF for both architectures. Both binaries are static and make raw system calls, so the milestone needs no libc, no dynamic linking, no Mach-O and no code signing. macOS arm64 comes after it.
-- **Program:** one Core file that uses calls, branches, loads and stores, and writes to standard output, such as the digits example in this spec printing its result. Its `example` items must pass in the interpreter before either backend runs it.
-- **Tools:** `tokencraft check`, `tokencraft test` (the interpreter, used as the oracle) and `tokencraft build --target amd64` and `--target arm64` (code generator, assembler and ELF writer for each).
+- **Program:** one Core file that uses calls, branches, loads and stores, and writes to standard output: `examples/milestone.tc`, which prints `n! = value` for n from 1 to 20 through `@rt.write`. Its `example` items must pass in the interpreter before either backend runs it.
+- **Tools:** `tokencraft check`, `tokencraft test` and `tokencraft run` (the interpreter, used as the oracle) and `tokencraft build --target amd64` and `--target arm64` (code generator, assembler and ELF writer for each).
 - **Proof:** CI builds the program twice per target and checks the binaries are byte-identical, runs each on a native runner (GitHub has amd64 and arm64 Linux runners), and checks its output against the interpreter's.
 - **Product page:** a Vercel project in the repository's `web/` folder, following the Mirae Research interface guidelines. For the one program it shows the `.tc` source, both assembly listings side by side, each binary's size and SHA-256 with a download, and the output each printed on its native runner. The page is static: CI produces everything it shows, and the page only displays it.
 
@@ -561,4 +579,4 @@ Every question below was settled on 12 December 2026 by taking the recommended d
 | 13 | Third target | None | WebAssembly for sandboxed execution |
 | 14 | `(doc ...)` beside comments | Keep both: `;;` for notes, `(doc ...)` for documentation that tools read and export | Treat the `;;` lines directly above an item as its documentation and drop `(doc ...)` |
 
-**Next steps:** the reference interpreter for Core is built (`tokencraft check` and `tokencraft test`, in Rust, in the repository's `src/`), with CI running it on native amd64 and arm64 runners and checking both give the same output. Next is the rest of the first milestone in the order above: the x86-64 backend and ELF writer, then AArch64. Measuring token cost and first-try correctness against C and Rust on a small LLM-written benchmark comes after the milestone.
+**Next steps:** the reference interpreter for Core is built (`tokencraft check`, `tokencraft test` and `tokencraft run`, in Rust, in the repository's `src/`), with the runtime's `@rt.write` and the milestone program `examples/milestone.tc`, and CI running it on native amd64 and arm64 runners and checking both give the same output. Next is the rest of the first milestone in the order above: the x86-64 backend and ELF writer, then AArch64. Measuring token cost and first-try correctness against C and Rust on a small LLM-written benchmark comes after the milestone.

@@ -1,0 +1,10 @@
+;; expect-exit 70
+;; expect-stderr (trap 123 "stop \"here\"" (at @r.explicit_trap/@main/^entry/0))
+(module @r.explicit_trap
+  (lang 0)
+  (fn @main (params) (rets i32) (eff !trap)
+    (block ^entry (in)
+      (trap 123 "stop \"here\"")
+    )
+  )
+)

@@ -16,6 +16,11 @@ const DATA_BASE: u64 = 0x0040_0000;
 const STACK_BASE: u64 = 0x7f00_0000_0000;
 const FN_BASE: u64 = 0x1000;
 const EXT_BASE: u64 = 0x0010_0000;
+const RT_BASE: u64 = 0x0030_0000;
+/// Function references are encoded 16 bytes apart; each range holds this many.
+const EXT_MAX: u64 = 65536;
+/// Captured standard output and error together stop at this size and report `limit`.
+const OUT_LIMIT: usize = 64 << 20;
 /// Gap between regions, so a read past the end of one never lands in the next.
 const GUARD: u64 = 64;
 pub const MAX_DEPTH: usize = 10_000;
@@ -24,6 +29,8 @@ pub struct Mem {
     regions: BTreeMap<u64, Vec<u8>>,
     sp: u64,
     data_addr: Vec<u64>,
+    /// How many fn, extern and runtime functions exist, to tell a function address from a forged one.
+    nfn: [u64; 3],
 }
 
 fn align_up(x: u64, a: u64) -> u64 {
@@ -32,7 +39,8 @@ fn align_up(x: u64, a: u64) -> u64 {
 
 impl Mem {
     pub fn new(p: &Program) -> Mem {
-        let mut m = Mem { regions: BTreeMap::new(), sp: STACK_BASE, data_addr: vec![] };
+        let nfn = [p.fns.len() as u64, p.externs.len() as u64, p.rt.len() as u64];
+        let mut m = Mem { regions: BTreeMap::new(), sp: STACK_BASE, data_addr: vec![], nfn };
         let mut at = DATA_BASE;
         for d in &p.data {
             at = align_up(at, d.align);
@@ -92,6 +100,7 @@ fn bits(v: Val) -> u64 {
         Val::B(b) => b as u64,
         Val::Fn(Callee::Fn(i)) => FN_BASE + 16 * i as u64,
         Val::Fn(Callee::Ext(i)) => EXT_BASE + 16 * i as u64,
+        Val::Fn(Callee::Rt(i)) => RT_BASE + 16 * i as u64,
     }
 }
 
@@ -145,6 +154,9 @@ pub struct Machine<'a> {
     p: &'a Program,
     pub mem: Mem,
     pub fuel: u64,
+    /// What the program wrote to file descriptor 1 and 2 through @rt.write.
+    pub out: Vec<u8>,
+    pub err: Vec<u8>,
 }
 
 enum Step {
@@ -158,7 +170,7 @@ enum Step {
 
 impl<'a> Machine<'a> {
     pub fn new(p: &'a Program, fuel: u64) -> Machine<'a> {
-        Machine { p, mem: Mem::new(p), fuel }
+        Machine { p, mem: Mem::new(p), fuel, out: vec![], err: vec![] }
     }
 
     fn frame(&self, c: Callee, args: Vec<Val>, path: &str) -> Result<Frame, Outcome> {
@@ -167,6 +179,7 @@ impl<'a> Machine<'a> {
                 msg: format!("@{} is an extern; the interpreter cannot call outside the module", self.p.externs[i].0),
                 path: path.to_string(),
             }),
+            Callee::Rt(_) => unreachable!("runtime calls run inline"),
             Callee::Fn(i) => match &self.p.fns[i].blocks {
                 None => Err(Outcome::Unsupported {
                     msg: format!("@{} is a Surface function; it runs once tokencraft lower exists", self.p.fns[i].name),
@@ -186,9 +199,10 @@ impl<'a> Machine<'a> {
             Ok(f) => vec![f],
             Err(o) => return o,
         };
+        let prog = self.p;
         loop {
             let top = frames.last_mut().unwrap();
-            let blocks = self.p.fns[top.f].blocks.as_ref().unwrap();
+            let blocks = prog.fns[top.f].blocks.as_ref().unwrap();
             let blk = &blocks[top.b];
             let path = if top.pc < blk.insts.len() { &blk.insts[top.pc].path } else { &blk.term_path };
             if self.fuel == 0 {
@@ -246,6 +260,18 @@ impl<'a> Machine<'a> {
                     top.b = b;
                     top.pc = 0;
                 }
+                Step::Call(Callee::Rt(i), args) => {
+                    // a runtime function runs inline: no frame, and its results land like any call's
+                    match rt_call(&self.mem, &mut self.out, &mut self.err, i, &args) {
+                        Ok(vals) => {
+                            for (s, v) in blk.insts[top.pc].outs.iter().zip(vals) {
+                                top.env[*s] = v;
+                            }
+                            top.pc += 1;
+                        }
+                        Err(o) => return fix_path(o, path),
+                    }
+                }
                 Step::Call(c, args) => {
                     if frames.len() >= MAX_DEPTH {
                         let p = path.clone();
@@ -263,9 +289,21 @@ impl<'a> Machine<'a> {
                     for s in old.stack {
                         self.mem.free(s);
                     }
-                    match self.frame(c, args, &p) {
-                        Ok(f) => frames.push(f),
-                        Err(o) => return o,
+                    if let Callee::Rt(i) = c {
+                        // the frame is gone first, as for any tail call; then it acts like a return
+                        match rt_call(&self.mem, &mut self.out, &mut self.err, i, &args) {
+                            Ok(vals) => {
+                                if let Some(vals) = give(&mut frames, prog, vals) {
+                                    return Outcome::Ok(vals);
+                                }
+                            }
+                            Err(o) => return fix_path(o, &p),
+                        }
+                    } else {
+                        match self.frame(c, args, &p) {
+                            Ok(f) => frames.push(f),
+                            Err(o) => return o,
+                        }
                     }
                 }
                 Step::Ret(vals) => {
@@ -273,15 +311,8 @@ impl<'a> Machine<'a> {
                     for s in old.stack {
                         self.mem.free(s);
                     }
-                    match frames.last_mut() {
-                        None => return Outcome::Ok(vals),
-                        Some(caller) => {
-                            let cb = &self.p.fns[caller.f].blocks.as_ref().unwrap()[caller.b];
-                            for (s, v) in cb.insts[caller.pc].outs.iter().zip(vals) {
-                                caller.env[*s] = v;
-                            }
-                            caller.pc += 1;
-                        }
+                    if let Some(vals) = give(&mut frames, prog, vals) {
+                        return Outcome::Ok(vals);
                     }
                 }
                 Step::Stop(o) => return o,
@@ -290,10 +321,55 @@ impl<'a> Machine<'a> {
     }
 }
 
+/// Hands returned values to the calling frame, or gives them back when no frame is left.
+fn give(frames: &mut [Frame], p: &Program, vals: Vec<Val>) -> Option<Vec<Val>> {
+    match frames.last_mut() {
+        None => Some(vals),
+        Some(caller) => {
+            let cb = &p.fns[caller.f].blocks.as_ref().unwrap()[caller.b];
+            for (s, v) in cb.insts[caller.pc].outs.iter().zip(vals) {
+                caller.env[*s] = v;
+            }
+            caller.pc += 1;
+            None
+        }
+    }
+}
+
+/// A built-in runtime function. The checks of @rt.write run in this order: fd, n < 0, n = 0, memory.
+fn rt_call(mem: &Mem, out: &mut Vec<u8>, err: &mut Vec<u8>, i: usize, args: &[Val]) -> Result<Vec<Val>, Outcome> {
+    match i {
+        RT_WRITE => {
+            let (fd, p, n) = (sx(bits(args[0]), 32), bits(args[1]), bits(args[2]) as i64);
+            let int = |x: i64| Ok(vec![Val::I(x as u64)]);
+            let total = out.len() + err.len();
+            let buf = match fd {
+                1 => out,
+                2 => err,
+                _ => return int(-9),
+            };
+            if n < 0 {
+                return int(-22);
+            }
+            if n == 0 {
+                return int(0);
+            }
+            let b = mem.read(p, n as u64).map_err(ub)?;
+            if total + b.len() > OUT_LIMIT {
+                return Err(Outcome::Limit { msg: format!("output passed {} bytes", OUT_LIMIT), path: String::new() });
+            }
+            buf.extend_from_slice(&b);
+            int(n)
+        }
+        _ => unreachable!(),
+    }
+}
+
 fn fix_path(o: Outcome, path: &str) -> Outcome {
     match o {
         Outcome::Trap { code, msg, .. } => Outcome::Trap { code, msg, path: path.into() },
         Outcome::Ub { msg, .. } => Outcome::Ub { msg, path: path.into() },
+        Outcome::Limit { msg, .. } => Outcome::Limit { msg, path: path.into() },
         o => o,
     }
 }
@@ -312,7 +388,7 @@ fn ub(msg: String) -> Outcome {
     Outcome::Ub { msg, path: String::new() }
 }
 
-fn decode(t: &Ty, b: &[u8]) -> Result<Val, String> {
+fn decode(t: &Ty, b: &[u8], nfn: &[u64; 3]) -> Result<Val, String> {
     let mut x = [0u8; 8];
     x[..b.len()].copy_from_slice(b);
     let u = u64::from_le_bytes(x);
@@ -327,10 +403,16 @@ fn decode(t: &Ty, b: &[u8]) -> Result<Val, String> {
             _ => return Err(format!("loaded byte {} is not a bool (0 or 1)", u)),
         },
         Ty::Fn(_) => {
-            if u >= FN_BASE && u < EXT_BASE && (u - FN_BASE) % 16 == 0 {
-                Val::Fn(Callee::Fn(((u - FN_BASE) / 16) as usize))
-            } else if u >= EXT_BASE && (u - EXT_BASE) % 16 == 0 && u - EXT_BASE < 16 * 1_000_000 {
-                Val::Fn(Callee::Ext(((u - EXT_BASE) / 16) as usize))
+            let at = |base: u64, n: u64| {
+                (u >= base && (u - base) % 16 == 0 && (u - base) / 16 < n.min(EXT_MAX))
+                    .then(|| ((u - base) / 16) as usize)
+            };
+            if let Some(i) = at(FN_BASE, nfn[0]) {
+                Val::Fn(Callee::Fn(i))
+            } else if let Some(i) = at(EXT_BASE, nfn[1]) {
+                Val::Fn(Callee::Ext(i))
+            } else if let Some(i) = at(RT_BASE, nfn[2]) {
+                Val::Fn(Callee::Rt(i))
             } else {
                 return Err(format!("loaded {:#x} is not the address of a function", u));
             }
@@ -554,7 +636,7 @@ fn exec(mem: &mut Mem, fr: &mut Frame, op: &COp) -> Result<Option<Vec<Val>>, Out
             let a = i(p);
             let n = t.size().unwrap();
             let b = mem.read(a, n).map_err(ub)?;
-            one(decode(t, &b).map_err(ub)?)
+            one(decode(t, &b, &mem.nfn).map_err(ub)?)
         }
         COp::Store(t, p, v) => {
             let n = t.size().unwrap() as usize;

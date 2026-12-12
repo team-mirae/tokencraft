@@ -1,0 +1,10 @@
+;; expect-exit 44
+;; the exit status is the low 8 bits of what @main returns: 300 = 256 + 44
+(module @r.exit
+  (lang 0)
+  (fn @main (params) (rets i32) (eff)
+    (block ^entry (in)
+      (ret 300)
+    )
+  )
+)
