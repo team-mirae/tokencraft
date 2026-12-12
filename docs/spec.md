@@ -662,6 +662,21 @@ ChaCha20, Poly1305 and the AEAD made of the two, as RFC 8439 defines them. A key
 - There are no tables and no branches on secret data: ChaCha20 is additions, rotations and exclusive ors, and Poly1305 multiplies limbs of 26 bits and reduces with masks.
 - Traps: code 4 for a negative length, a plaintext above 2^38 - 64 bytes, or, in `xor`, a counter outside 0 to 2^32 - 1 or one that the blocks needed would take past 2^32.
 
+### `@std.x25519`
+
+The Diffie-Hellman function X25519 on Curve25519, as RFC 7748 defines it. A private key, a public key and a shared secret are 32 bytes each.
+
+| Function | Signature | Behaviour |
+| --- | --- | --- |
+| `@std.x25519.public` | `(params %out ptr %key ptr) (rets) (eff !raw)` | Writes to `out` the public key of the private key at `key` |
+| `@std.x25519.shared` | `(params %out ptr %key ptr %point ptr) (rets bool) (eff !raw)` | Writes to `out` the secret that the private key at `key` shares with the public key at `point`; false if the secret is all zeros |
+
+- **The private key is the caller's:** 32 fresh random bytes from a good source, because nothing here is random. It is clamped as the RFC says, so any 32 bytes are a key, and the top bit of the other side's public key is ignored.
+- **A false result means the secret must not be used.** The other side sent a point of small order, and the secret is all zeros whatever the private key is. The zeros are written all the same, and the check reads every byte before its one branch.
+- **The secret is not a key.** Pass it through `@std.hkdf` with both public keys before using it as one.
+- The ladder takes the same 255 steps for every key and swaps by masks; reduction is by carries and masks, with no branch and no address that depends on a secret.
+- The module also holds the arithmetic modulo 2^255 - 19 (`fe_add`, `fe_sub`, `fe_mul`, `fe_invert`, `fe_from_bytes`, `fe_to_bytes`, `fe_swap`, `fe_carry`) on elements of 16 limbs of `i64`, 128 bytes aligned to 8, for the modules built on the same field.
+
 ## The full stack
 
 tokencraft owns every layer from the command line to the bytes of the executable: no LLVM, no system assembler and no system linker. There is no IDE and no language server. The one thing kept for editors is a syntax highlighting grammar in `utils/highlight/`; it is outside the toolchain, and no command reads it. Every tool is a subcommand of one `tokencraft` command-line program, and every subcommand is stateless: it reads only the files and standard input it is given, writes only standard output and the files it is told to write, keeps no cache, daemon or config between runs, and gives the same output for the same input. Agents drive it the way they drive any shell tool. The whole project is open source under the MIT License, copyright Mirae Research, at github.com/team-mirae/tokencraft. That repository's Releases page is the official place to download the toolchain: one archive per host holding the single `tokencraft` binary, built and tested by the release workflow when a version tag is pushed. The last column flags where owning a layer has a real cost.
