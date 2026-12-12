@@ -365,6 +365,8 @@ The library is written in tokencraft, lives in the repository's `std/` folder, a
 
 There are no generics (decision 3), so library routines take sizes as values and elements by pointer, and they are `!raw`.
 
+**Memory is not the developer's job.** A program allocates and does not free: there is no `free`, no ownership to track and no collector. `mark` and `reset` exist for a program that wants them, and nothing requires them. What the developer does plan for is stated with each container: which addresses go stale when it grows, and that the blocks it grew out of stay in the arena. What can go wrong with memory is then narrow, and finding it is the toolchain's job: a leak, which is a program that keeps allocating memory it no longer uses, and a runaway, which is a program that allocates until the machine has none left. Robust detection of both belongs in the toolchain and is not built yet. Today the interpreter stops a program whose heap passes 1 GiB and reports `limit`; a binary runs until the system refuses it memory.
+
 ### `@std.arena`
 
 Heap memory in tokencraft comes from arenas. An arena is the address of its header; it takes memory from `@rt.pages` in chunks and hands it out by moving a pointer. Nothing is freed one piece at a time.
