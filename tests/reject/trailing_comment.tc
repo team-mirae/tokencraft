@@ -1,0 +1,4 @@
+;; expect-diag lex
+(module @r.trailing_comment
+  (lang 0) ;; no comments after code
+)

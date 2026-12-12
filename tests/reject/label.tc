@@ -1,0 +1,9 @@
+;; expect-diag unknown_label
+(module @r.label
+  (lang 0)
+  (fn @f (params) (rets) (eff)
+    (block ^entry (in)
+      (br ^nowhere)
+    )
+  )
+)

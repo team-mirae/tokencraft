@@ -1,0 +1,587 @@
+//! The reference interpreter for Core: the semantics the backends are tested against.
+
+use crate::check::*;
+use crate::syntax::Ty;
+use std::collections::BTreeMap;
+
+pub enum Outcome {
+    Ok(Vec<Val>),
+    Trap { code: i128, msg: Vec<u8>, path: String },
+    Ub { msg: String, path: String },
+    Limit { msg: String, path: String },
+    Unsupported { msg: String, path: String },
+}
+
+const DATA_BASE: u64 = 0x0040_0000;
+const STACK_BASE: u64 = 0x7f00_0000_0000;
+const FN_BASE: u64 = 0x1000;
+const EXT_BASE: u64 = 0x0010_0000;
+/// Gap between regions, so a read past the end of one never lands in the next.
+const GUARD: u64 = 64;
+pub const MAX_DEPTH: usize = 10_000;
+
+pub struct Mem {
+    regions: BTreeMap<u64, Vec<u8>>,
+    sp: u64,
+    data_addr: Vec<u64>,
+}
+
+fn align_up(x: u64, a: u64) -> u64 {
+    (x + a - 1) & !(a - 1)
+}
+
+impl Mem {
+    pub fn new(p: &Program) -> Mem {
+        let mut m = Mem { regions: BTreeMap::new(), sp: STACK_BASE, data_addr: vec![] };
+        let mut at = DATA_BASE;
+        for d in &p.data {
+            at = align_up(at, d.align);
+            m.data_addr.push(at);
+            m.regions.insert(at, d.bytes.clone());
+            at += d.bytes.len() as u64 + GUARD;
+        }
+        m
+    }
+    fn find(&self, a: u64, n: u64) -> Result<(u64, usize), String> {
+        if let Some((base, bytes)) = self.regions.range(..=a).next_back() {
+            let end = base + bytes.len() as u64;
+            if a.checked_add(n).map(|e| e <= end).unwrap_or(false) && (n > 0 || a < end) {
+                return Ok((*base, (a - base) as usize));
+            }
+        }
+        Err(format!("{} bytes at address {:#x} are outside any live region", n, a))
+    }
+    fn read(&self, a: u64, n: u64) -> Result<Vec<u8>, String> {
+        if n == 0 {
+            return Ok(vec![]);
+        }
+        let (base, off) = self.find(a, n)?;
+        Ok(self.regions[&base][off..off + n as usize].to_vec())
+    }
+    fn write(&mut self, a: u64, b: &[u8]) -> Result<(), String> {
+        if b.is_empty() {
+            return Ok(());
+        }
+        let (base, off) = self.find(a, b.len() as u64)?;
+        self.regions.get_mut(&base).unwrap()[off..off + b.len()].copy_from_slice(b);
+        Ok(())
+    }
+    fn stack(&mut self, size: u64, align: u64) -> u64 {
+        let base = align_up(self.sp, align);
+        self.regions.insert(base, vec![0; size as usize]);
+        self.sp = base + size.max(1) + GUARD;
+        base
+    }
+    fn free(&mut self, base: u64) {
+        self.regions.remove(&base);
+    }
+}
+
+pub fn sx(x: u64, w: u32) -> i64 {
+    if w >= 64 {
+        x as i64
+    } else {
+        ((x << (64 - w)) as i64) >> (64 - w)
+    }
+}
+
+fn bits(v: Val) -> u64 {
+    match v {
+        Val::I(x) | Val::P(x) | Val::F64(x) => x,
+        Val::F32(x) => x as u64,
+        Val::B(b) => b as u64,
+        Val::Fn(Callee::Fn(i)) => FN_BASE + 16 * i as u64,
+        Val::Fn(Callee::Ext(i)) => EXT_BASE + 16 * i as u64,
+    }
+}
+
+fn c32(x: f32) -> Val {
+    Val::F32(if x.is_nan() { CANON_NAN32 } else { x.to_bits() })
+}
+fn c64(x: f64) -> Val {
+    Val::F64(if x.is_nan() { CANON_NAN64 } else { x.to_bits() })
+}
+fn f32v(v: Val) -> f32 {
+    match v {
+        Val::F32(b) => f32::from_bits(b),
+        _ => unreachable!(),
+    }
+}
+fn f64v(v: Val) -> f64 {
+    match v {
+        Val::F64(b) => f64::from_bits(b),
+        _ => unreachable!(),
+    }
+}
+
+fn fminmax<T: PartialOrd + Copy>(
+    a: T,
+    b: T,
+    is_nan: impl Fn(T) -> bool,
+    neg: impl Fn(T) -> bool,
+    zero: impl Fn(T) -> bool,
+    max: bool,
+) -> Option<T> {
+    if is_nan(a) || is_nan(b) {
+        return None;
+    }
+    if zero(a) && zero(b) {
+        // -0 is below +0
+        let pick_a = if max { !neg(a) } else { neg(a) };
+        return Some(if pick_a { a } else { b });
+    }
+    Some(if (a < b) != max { a } else { b })
+}
+
+struct Frame {
+    f: usize,
+    b: usize,
+    pc: usize,
+    env: Vec<Val>,
+    stack: Vec<u64>,
+}
+
+pub struct Machine<'a> {
+    p: &'a Program,
+    pub mem: Mem,
+    pub fuel: u64,
+}
+
+enum Step {
+    Next,
+    Jump(usize, Vec<Val>),
+    Call(Callee, Vec<Val>),
+    Ret(Vec<Val>),
+    Tail(Callee, Vec<Val>),
+    Stop(Outcome),
+}
+
+impl<'a> Machine<'a> {
+    pub fn new(p: &'a Program, fuel: u64) -> Machine<'a> {
+        Machine { p, mem: Mem::new(p), fuel }
+    }
+
+    fn frame(&self, c: Callee, args: Vec<Val>, path: &str) -> Result<Frame, Outcome> {
+        match c {
+            Callee::Ext(i) => Err(Outcome::Unsupported {
+                msg: format!("@{} is an extern; the interpreter cannot call outside the module", self.p.externs[i].0),
+                path: path.to_string(),
+            }),
+            Callee::Fn(i) => match &self.p.fns[i].blocks {
+                None => Err(Outcome::Unsupported {
+                    msg: format!("@{} is a Surface function; it runs once tokencraft lower exists", self.p.fns[i].name),
+                    path: path.to_string(),
+                }),
+                Some(bs) => {
+                    let mut env = args;
+                    env.resize(bs[0].nslots, Val::B(false));
+                    Ok(Frame { f: i, b: 0, pc: 0, env, stack: vec![] })
+                }
+            },
+        }
+    }
+
+    pub fn run(&mut self, c: Callee, args: Vec<Val>) -> Outcome {
+        let mut frames = match self.frame(c, args, "") {
+            Ok(f) => vec![f],
+            Err(o) => return o,
+        };
+        loop {
+            let top = frames.last_mut().unwrap();
+            let blocks = self.p.fns[top.f].blocks.as_ref().unwrap();
+            let blk = &blocks[top.b];
+            let path = if top.pc < blk.insts.len() { &blk.insts[top.pc].path } else { &blk.term_path };
+            if self.fuel == 0 {
+                return Outcome::Limit {
+                    msg: "fuel ran out; pass --fuel to allow more steps".into(),
+                    path: path.clone(),
+                };
+            }
+            self.fuel -= 1;
+            let step = if top.pc < blk.insts.len() {
+                let inst = &blk.insts[top.pc];
+                match exec(&mut self.mem, top, &inst.op) {
+                    Ok(Some(vals)) => {
+                        for (s, v) in inst.outs.iter().zip(vals) {
+                            top.env[*s] = v;
+                        }
+                        Step::Next
+                    }
+                    Ok(None) => match &inst.op {
+                        COp::Call(c, a) => Step::Call(*c, a.iter().map(|r| get(&top.env, *r)).collect()),
+                        COp::CallI(f, a) => match get(&top.env, *f) {
+                            Val::Fn(c) => Step::Call(c, a.iter().map(|r| get(&top.env, *r)).collect()),
+                            _ => unreachable!(),
+                        },
+                        _ => unreachable!(),
+                    },
+                    Err(o) => Step::Stop(fix_path(o, &inst.path)),
+                }
+            } else {
+                let g = |r: &RV| get(&top.env, *r);
+                let jump = |j: &Jump| Step::Jump(j.block, j.args.iter().map(g).collect());
+                match &blk.term {
+                    CTerm::Br(j) => jump(j),
+                    CTerm::Cbr(c, a, b) => match g(c) {
+                        Val::B(true) => jump(a),
+                        _ => jump(b),
+                    },
+                    CTerm::Switch(v, cases, def) => {
+                        let x = bits(g(v));
+                        jump(cases.iter().find(|(k, _)| *k == x).map(|(_, j)| j).unwrap_or(def))
+                    }
+                    CTerm::Ret(vs) => Step::Ret(vs.iter().map(g).collect()),
+                    CTerm::Tail(c, vs) => Step::Tail(*c, vs.iter().map(g).collect()),
+                    CTerm::Trap(code, msg) => {
+                        Step::Stop(Outcome::Trap { code: *code, msg: msg.clone(), path: blk.term_path.clone() })
+                    }
+                }
+            };
+            match step {
+                Step::Next => top.pc += 1,
+                Step::Jump(b, args) => {
+                    let mut env = args;
+                    env.resize(blocks[b].nslots, Val::B(false));
+                    top.env = env;
+                    top.b = b;
+                    top.pc = 0;
+                }
+                Step::Call(c, args) => {
+                    if frames.len() >= MAX_DEPTH {
+                        let p = path.clone();
+                        return Outcome::Limit { msg: format!("call depth passed {}", MAX_DEPTH), path: p };
+                    }
+                    let p = path.clone();
+                    match self.frame(c, args, &p) {
+                        Ok(f) => frames.push(f),
+                        Err(o) => return o,
+                    }
+                }
+                Step::Tail(c, args) => {
+                    let p = path.clone();
+                    let old = frames.pop().unwrap();
+                    for s in old.stack {
+                        self.mem.free(s);
+                    }
+                    match self.frame(c, args, &p) {
+                        Ok(f) => frames.push(f),
+                        Err(o) => return o,
+                    }
+                }
+                Step::Ret(vals) => {
+                    let old = frames.pop().unwrap();
+                    for s in old.stack {
+                        self.mem.free(s);
+                    }
+                    match frames.last_mut() {
+                        None => return Outcome::Ok(vals),
+                        Some(caller) => {
+                            let cb = &self.p.fns[caller.f].blocks.as_ref().unwrap()[caller.b];
+                            for (s, v) in cb.insts[caller.pc].outs.iter().zip(vals) {
+                                caller.env[*s] = v;
+                            }
+                            caller.pc += 1;
+                        }
+                    }
+                }
+                Step::Stop(o) => return o,
+            }
+        }
+    }
+}
+
+fn fix_path(o: Outcome, path: &str) -> Outcome {
+    match o {
+        Outcome::Trap { code, msg, .. } => Outcome::Trap { code, msg, path: path.into() },
+        Outcome::Ub { msg, .. } => Outcome::Ub { msg, path: path.into() },
+        o => o,
+    }
+}
+
+fn get(env: &[Val], r: RV) -> Val {
+    match r {
+        RV::Slot(s) => env[s],
+        RV::K(v) => v,
+    }
+}
+
+fn trap(code: i128, msg: &str) -> Outcome {
+    Outcome::Trap { code, msg: msg.as_bytes().to_vec(), path: String::new() }
+}
+fn ub(msg: String) -> Outcome {
+    Outcome::Ub { msg, path: String::new() }
+}
+
+fn decode(t: &Ty, b: &[u8]) -> Result<Val, String> {
+    let mut x = [0u8; 8];
+    x[..b.len()].copy_from_slice(b);
+    let u = u64::from_le_bytes(x);
+    Ok(match t {
+        Ty::I8 | Ty::I16 | Ty::I32 | Ty::I64 => Val::I(u),
+        Ty::F32 => Val::F32(u as u32),
+        Ty::F64 => Val::F64(u),
+        Ty::Ptr => Val::P(u),
+        Ty::Bool => match u {
+            0 => Val::B(false),
+            1 => Val::B(true),
+            _ => return Err(format!("loaded byte {} is not a bool (0 or 1)", u)),
+        },
+        Ty::Fn(_) => {
+            if u >= FN_BASE && u < EXT_BASE && (u - FN_BASE) % 16 == 0 {
+                Val::Fn(Callee::Fn(((u - FN_BASE) / 16) as usize))
+            } else if u >= EXT_BASE && (u - EXT_BASE) % 16 == 0 && u - EXT_BASE < 16 * 1_000_000 {
+                Val::Fn(Callee::Ext(((u - EXT_BASE) / 16) as usize))
+            } else {
+                return Err(format!("loaded {:#x} is not the address of a function", u));
+            }
+        }
+        _ => unreachable!(),
+    })
+}
+
+/// Ok(Some(values)) for an operation that finished, Ok(None) for a call the machine must make.
+fn exec(mem: &mut Mem, fr: &mut Frame, op: &COp) -> Result<Option<Vec<Val>>, Outcome> {
+    let g = |r: &RV| get(&fr.env, *r);
+    let i = |r: &RV| match g(r) {
+        Val::I(x) | Val::P(x) => x,
+        Val::B(b) => b as u64,
+        _ => unreachable!(),
+    };
+    let one = |v: Val| Ok(Some(vec![v]));
+    match op {
+        COp::IBin(k, w, a, b) => {
+            let (x, y, m) = (i(a), i(b), mask(*w));
+            let n = (y % *w as u64) as u32;
+            let r = match k {
+                IB::Add => x.wrapping_add(y),
+                IB::Sub => x.wrapping_sub(y),
+                IB::Mul => x.wrapping_mul(y),
+                IB::And => x & y,
+                IB::Or => x | y,
+                IB::Xor => x ^ y,
+                IB::Shl => x << n,
+                IB::ShrU => x >> n,
+                IB::ShrS => (sx(x, *w) >> n) as u64,
+            };
+            one(Val::I(r & m))
+        }
+        COp::BBin(k, a, b) => {
+            let (x, y) = (i(a) == 1, i(b) == 1);
+            one(Val::B(match k {
+                IB::And => x & y,
+                IB::Or => x | y,
+                _ => x ^ y,
+            }))
+        }
+        COp::Ovf(k, w, a, b) => {
+            let (x, y, m, w) = (i(a), i(b), mask(*w), *w);
+            let (xs, ys) = (sx(x, w) as i128, sx(y, w) as i128);
+            let (lo, hi) = (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1);
+            let (r, o) = match k {
+                Ov::AddU => {
+                    let s = x as u128 + y as u128;
+                    (s as u64, s > m as u128)
+                }
+                Ov::SubU => (x.wrapping_sub(y), x < y),
+                Ov::MulU => {
+                    let s = x as u128 * y as u128;
+                    (s as u64, s > m as u128)
+                }
+                Ov::AddS => {
+                    let s = xs + ys;
+                    (s as u64, s < lo || s > hi)
+                }
+                Ov::SubS => {
+                    let s = xs - ys;
+                    (s as u64, s < lo || s > hi)
+                }
+                Ov::MulS => {
+                    let s = xs * ys;
+                    (s as u64, s < lo || s > hi)
+                }
+            };
+            Ok(Some(vec![Val::I(r & m), Val::B(o)]))
+        }
+        COp::Div(k, w, a, b) => {
+            let (x, y, w) = (i(a), i(b), *w);
+            if y == 0 {
+                return Err(trap(1, "division by zero"));
+            }
+            let (xs, ys) = (sx(x, w), sx(y, w));
+            let min = if w == 64 { i64::MIN } else { -(1i64 << (w - 1)) };
+            let r = match k {
+                Dv::DivU => x / y,
+                Dv::RemU => x % y,
+                Dv::DivS => {
+                    if xs == min && ys == -1 {
+                        return Err(trap(1, "signed division overflow"));
+                    }
+                    xs.wrapping_div(ys) as u64
+                }
+                Dv::RemS => {
+                    if ys == -1 {
+                        0
+                    } else {
+                        xs.wrapping_rem(ys) as u64
+                    }
+                }
+            };
+            one(Val::I(r & mask(w)))
+        }
+        COp::Cmp(k, w, a, b) => {
+            let (x, y) = (i(a), i(b));
+            let (xs, ys) = (sx(x, *w), sx(y, *w));
+            one(Val::B(match k {
+                Cm::Eq => x == y,
+                Cm::Ne => x != y,
+                Cm::LtU => x < y,
+                Cm::LeU => x <= y,
+                Cm::GtU => x > y,
+                Cm::GeU => x >= y,
+                Cm::LtS => xs < ys,
+                Cm::LeS => xs <= ys,
+                Cm::GtS => xs > ys,
+                Cm::GeS => xs >= ys,
+            }))
+        }
+        COp::Sel(c, a, b) => one(if g(c) == Val::B(true) { g(a) } else { g(b) }),
+        COp::FBin(k, d, a, b) => {
+            if *d {
+                let (x, y) = (f64v(g(a)), f64v(g(b)));
+                let r = match k {
+                    FB::Add => x + y,
+                    FB::Sub => x - y,
+                    FB::Mul => x * y,
+                    FB::Div => x / y,
+                    FB::Min | FB::Max => {
+                        fminmax(x, y, |v| v.is_nan(), |v| v.is_sign_negative(), |v| v == 0.0, matches!(k, FB::Max))
+                            .unwrap_or(f64::NAN)
+                    }
+                };
+                one(c64(r))
+            } else {
+                let (x, y) = (f32v(g(a)), f32v(g(b)));
+                let r = match k {
+                    FB::Add => x + y,
+                    FB::Sub => x - y,
+                    FB::Mul => x * y,
+                    FB::Div => x / y,
+                    FB::Min | FB::Max => {
+                        fminmax(x, y, |v| v.is_nan(), |v| v.is_sign_negative(), |v| v == 0.0, matches!(k, FB::Max))
+                            .unwrap_or(f32::NAN)
+                    }
+                };
+                one(c32(r))
+            }
+        }
+        COp::FUn(k, d, a) => {
+            // fneg and fabs only change the sign bit, as both targets do
+            let v = g(a);
+            one(match (k, d, v) {
+                (FU::Neg, true, Val::F64(b)) => Val::F64(b ^ (1 << 63)),
+                (FU::Abs, true, Val::F64(b)) => Val::F64(b & !(1 << 63)),
+                (FU::Neg, false, Val::F32(b)) => Val::F32(b ^ (1 << 31)),
+                (FU::Abs, false, Val::F32(b)) => Val::F32(b & !(1 << 31)),
+                (FU::Sqrt, true, v) => c64(f64v(v).sqrt()),
+                (FU::Sqrt, false, v) => c32(f32v(v).sqrt()),
+                _ => unreachable!(),
+            })
+        }
+        COp::Fma(d, a, b, c) => one(if *d {
+            c64(f64v(g(a)).mul_add(f64v(g(b)), f64v(g(c))))
+        } else {
+            c32(f32v(g(a)).mul_add(f32v(g(b)), f32v(g(c))))
+        }),
+        COp::FCmp(k, d, a, b) => {
+            let (x, y) = if *d { (f64v(g(a)), f64v(g(b))) } else { (f32v(g(a)) as f64, f32v(g(b)) as f64) };
+            one(Val::B(match k {
+                FC::Eq => x == y,
+                FC::Ne => x != y,
+                FC::Lt => x < y,
+                FC::Le => x <= y,
+                FC::Gt => x > y,
+                FC::Ge => x >= y,
+            }))
+        }
+        COp::Ext { signed, from, to, x } => {
+            let v = i(x);
+            let r = if *signed { sx(v, *from) as u64 } else { v };
+            one(Val::I(r & mask(*to)))
+        }
+        COp::Trunc { to, x } => one(Val::I(i(x) & mask(*to))),
+        COp::ItoF { signed, from, to64, x } => {
+            let v = i(x);
+            one(match (signed, to64) {
+                (true, true) => c64(sx(v, *from) as f64),
+                (true, false) => c32(sx(v, *from) as f32),
+                (false, true) => c64(v as f64),
+                (false, false) => c32(v as f32),
+            })
+        }
+        COp::FtoI { signed, from64, to, x } => {
+            let f = if *from64 { f64v(g(x)) } else { f32v(g(x)) as f64 };
+            let bad = || Err(trap(3, "float to integer conversion out of range"));
+            if f.is_nan() {
+                return Err(trap(3, "float to integer conversion of NaN"));
+            }
+            let t = f.trunc();
+            let w = *to as i32;
+            let r = if *signed {
+                let (lo, hi) = (-(2f64.powi(w - 1)), 2f64.powi(w - 1));
+                if t < lo || t >= hi {
+                    return bad();
+                }
+                (t as i64) as u64
+            } else {
+                if t < 0.0 || t >= 2f64.powi(w) {
+                    return bad();
+                }
+                t as u64
+            };
+            one(Val::I(r & mask(*to)))
+        }
+        COp::Fext(x) => one(c64(f32v(g(x)) as f64)),
+        COp::Ftrunc(x) => one(c32(f64v(g(x)) as f32)),
+        COp::Bitcast { to, x } => {
+            let b = bits(g(x));
+            one(match to {
+                Ty::F32 => Val::F32(b as u32),
+                Ty::F64 => Val::F64(b),
+                t => Val::I(b & mask(t.int_width().unwrap())),
+            })
+        }
+        COp::Load(t, p) => {
+            let a = i(p);
+            let n = t.size().unwrap();
+            let b = mem.read(a, n).map_err(ub)?;
+            one(decode(t, &b).map_err(ub)?)
+        }
+        COp::Store(t, p, v) => {
+            let n = t.size().unwrap() as usize;
+            mem.write(i(p), &bits(g(v)).to_le_bytes()[..n]).map_err(ub)?;
+            Ok(Some(vec![]))
+        }
+        COp::Copy(p, q, n) => {
+            let b = mem.read(i(q), i(n)).map_err(ub)?;
+            mem.write(i(p), &b).map_err(ub)?;
+            Ok(Some(vec![]))
+        }
+        COp::Fill(p, v, n) => {
+            let n = i(n);
+            mem.find(i(p), n).map_err(ub)?;
+            mem.write(i(p), &vec![i(v) as u8; n as usize]).map_err(ub)?;
+            Ok(Some(vec![]))
+        }
+        COp::PtrAdd(p, n) => one(Val::P(i(p).wrapping_add(i(n)))),
+        COp::PtrToInt(p) => one(Val::I(i(p))),
+        COp::IntToPtr(x) => one(Val::P(i(x))),
+        COp::Stack(size, align) => {
+            let a = mem.stack(*size, *align);
+            fr.stack.push(a);
+            one(Val::P(a))
+        }
+        COp::Addr(d) => one(Val::P(mem.data_addr[*d])),
+        COp::Call(..) | COp::CallI(..) => Ok(None),
+        COp::Mov(r) => one(g(r)),
+    }
+}

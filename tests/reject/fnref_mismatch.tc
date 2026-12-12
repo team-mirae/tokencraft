@@ -1,0 +1,18 @@
+;; expect-diag type_mismatch
+(module @r.fnref_mismatch
+  (lang 0)
+  (fn @g (params %x i64) (rets i64) (eff !trap)
+    (block ^entry (in %x i64)
+      (ret %x)
+    )
+  )
+  (fn @f (params %h (fnty i64 (rets i64) (eff))) (rets i64) (eff)
+    (block ^entry (in %h (fnty i64 (rets i64) (eff)))
+      (let %r (fnref @g))
+      (br ^next %r)
+    )
+    (block ^next (in %h (fnty i64 (rets i64) (eff)))
+      (ret 0)
+    )
+  )
+)

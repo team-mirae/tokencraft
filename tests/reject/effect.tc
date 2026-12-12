@@ -1,0 +1,10 @@
+;; expect-diag effect_missing
+(module @r.effect
+  (lang 0)
+  (fn @f (params %a i64 %b i64) (rets i64) (eff)
+    (block ^entry (in %a i64 %b i64)
+      (let %q (div_s i64 %a %b))
+      (ret %q)
+    )
+  )
+)

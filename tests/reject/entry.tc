@@ -1,0 +1,9 @@
+;; expect-diag entry_params
+(module @r.entry
+  (lang 0)
+  (fn @f (params %a i64) (rets i64) (eff)
+    (block ^entry (in %b i64)
+      (ret %b)
+    )
+  )
+)

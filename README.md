@@ -9,7 +9,7 @@
 
 An agent-first programming language from Mirae Research. Agents write it, read it and patch it; nothing in it has to be human-readable.
 
-> **Status: pre-alpha.** There is no compiler yet. This repository holds the draft language spec and a reference recognizer for its grammar.
+> **Status: pre-alpha.** There is no compiler yet. This repository holds the draft language spec and the first part of the toolchain: `tokencraft check` and `tokencraft test`, the reference interpreter for Core.
 
 ## What it is
 
@@ -27,18 +27,30 @@ Compile one tokencraft program for amd64 and arm64 (Linux ELF, static, raw syste
 
 | Path | What it is |
 | --- | --- |
-| [`docs/spec.md`](docs/spec.md) | The draft spec, v0: machine model, Core and Surface, the stateless grammar, the full stack, the first milestone and the open questions. |
+| [`docs/spec.md`](docs/spec.md) | The draft spec, v0: machine model, Core and Surface, the stateless grammar, the full stack, the first milestone and the decisions. |
+| [`src/`](src/) | The `tokencraft` command, in Rust with no dependencies: line-local lexer, parser, Core checker and interpreter. |
+| [`tests/`](tests/) | Edge cases of every Core operation, programs that must be rejected with a named diagnostic, and the test runner. |
 | [`reference/tokencraft.py`](reference/tokencraft.py) | A reference recognizer for the lexical and syntactic grammar, in Python 3 with no dependencies. |
 | [`examples/`](examples/) | A Core module, a Surface module and a patch, all accepted by the recognizer. |
 | [`assets/`](assets/) | The tokencraft mark, lockups, wordmarks and app icons (SVG). |
 
-Check the examples:
+## Use it
 
 ```sh
-python3 reference/tokencraft.py examples/core.tc examples/surface.tc examples/patch.tc
+cargo build --release
+target/release/tokencraft check examples/core.tc
+target/release/tokencraft test examples/core.tc
+tests/run.sh target/release/tokencraft
 ```
 
-It prints one line per file and exits with status 1 if any file is rejected.
+Every subcommand is stateless and prints tokencraft forms on standard output, so an agent reads results the same way it reads code:
+
+```lisp
+(pass @demo.core/example/2 (fn @div_checked) (got (trap 1 "division by zero" (at @demo.core/@div_checked/^entry/0))))
+(summary (file "examples/core.tc") (pass 4) (fail 0) (skip 0))
+```
+
+`check` exits with status 1 on any diagnostic and `test` on any failing example. Surface functions are checked for grammar only, and their examples are skipped until `tokencraft lower` exists.
 
 ## License
 

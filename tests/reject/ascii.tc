@@ -1,0 +1,5 @@
+;; expect-diag lex
+(module @r.ascii
+  (lang 0)
+  (data @s 1 (bytes "café"))
+)

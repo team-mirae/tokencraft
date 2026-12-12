@@ -1,0 +1,9 @@
+;; expect-diag bad_operand
+(module @r.reserved_trap
+  (lang 0)
+  (fn @f (params) (rets) (eff !trap)
+    (block ^entry (in)
+      (trap 2 "codes below 100 are reserved")
+    )
+  )
+)

@@ -1,0 +1,10 @@
+;; expect-diag unknown_keyword
+(module @r.unknown_keyword
+  (lang 0)
+  (fn @f (params %a i64) (rets i64) (eff)
+    (block ^entry (in %a i64)
+      (let %q (double i64 %a))
+      (ret %q)
+    )
+  )
+)

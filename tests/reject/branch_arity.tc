@@ -1,0 +1,12 @@
+;; expect-diag arity
+(module @r.branch_arity
+  (lang 0)
+  (fn @f (params %a i64) (rets i64) (eff)
+    (block ^entry (in %a i64)
+      (br ^exit)
+    )
+    (block ^exit (in %r i64)
+      (ret %r)
+    )
+  )
+)

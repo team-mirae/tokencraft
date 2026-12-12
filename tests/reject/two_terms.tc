@@ -1,0 +1,10 @@
+;; expect-diag syntax
+(module @r.two_terms
+  (lang 0)
+  (fn @f (params) (rets) (eff)
+    (block ^entry (in)
+      (ret)
+      (ret)
+    )
+  )
+)

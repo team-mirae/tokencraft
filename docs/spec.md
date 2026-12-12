@@ -97,7 +97,7 @@ tokencraft's syntax is stateless in a precise sense: the lexer is a regular func
 | S6 | An expression's result type follows from its own text plus the declarations it names by sigil; literals take the type argument of their form | No inference; each line is type-checked with a few lookups |
 | S7 | Block closure: a Core block refers only to its `in` values, literals and globals | A block is a closed unit; Surface has lexical scope with no shadowing |
 | S8 | A total printer exists with parse(print(t)) = t, and each tree has exactly one canonical text | Stable hashes, minimal diffs, no style debates |
-| S9 | Each `%` name and `^` label is bound once per function; each `@` and `#` name once per module | Every node has a unique path |
+| S9 | Each `^` label is bound once per function and each `%` name once per block, so the same `%` name may appear in the `in` lists of several blocks; each `@` and `#` name once per module | Every node has a unique path |
 
 ### Lexical grammar
 
@@ -264,6 +264,21 @@ There are three tiers, and no exceptions or unwinding:
 
 - `(pre e)` and `(post e)` take pure boolean Surface expressions. `(out N)` names the Nth return value and `implies` is available. Contracts are checked in every build by default and trap with code 4.
 - `(example @f (args ...) (expect ...))` items are run by `tokencraft test`. They double as documentation an agent can trust, because they are executed.
+
+### Details the interpreter fixes
+
+The reference interpreter (`tokencraft test`) had to decide a few points this draft left open. Each is now part of Core, and the backends must match it:
+
+- **Operand order:** `(copy dst src n)` has memmove semantics; `(fill dst byte n)` takes an `i8` byte.
+- **`fmin` and `fmax`:** NaN if either operand is NaN; `-0.0` counts as below `+0.0`.
+- **`fneg` and `fabs`:** change only the sign bit, as both targets do, so they never rewrite a NaN.
+- **`zext`** also widens a `bool` to 0 or 1.
+- **Literals:** an integer literal fits a type if it is in its signed or its unsigned range, so `(add i8 %a 255)` and `(add i8 %a -1)` mean the same; float types take only float literals (`1.0`, `inf`, `nan`).
+- **Consts** may stand in for a value in an operation; terminators take only `%` names and literals.
+- **`(do ...)`** may discard the results of an operation or call.
+- **Explicit traps** use codes from 100 to 2147483647.
+- **Memory outside `!raw` guarantees:** a load or store outside every live region (a data item, a live frame slot) is undefined behaviour on the targets; the interpreter stops and reports it as `undefined` with the path, instead of guessing a value.
+- **Fuel:** termination is not tracked, so `tokencraft test` stops after a step budget (`--fuel N`, 100 million by default) and reports `limit`.
 
 ### Surface lowering
 
@@ -546,4 +561,4 @@ Every question below was settled on 12 December 2026 by taking the recommended d
 | 13 | Third target | None | WebAssembly for sandboxed execution |
 | 14 | `(doc ...)` beside comments | Keep both: `;;` for notes, `(doc ...)` for documentation that tools read and export | Treat the `;;` lines directly above an item as its documentation and drop `(doc ...)` |
 
-Next steps: build the first milestone in the order above, starting with the reference interpreter for Core (`tokencraft test`) so the `example` items can run before any backend exists. Measuring token cost and first-try correctness against C and Rust on a small LLM-written benchmark comes after the milestone.
+**Next steps:** the reference interpreter for Core is built (`tokencraft check` and `tokencraft test`, in Rust, in the repository's `src/`), with CI running it on native amd64 and arm64 runners and checking both give the same output. Next is the rest of the first milestone in the order above: the x86-64 backend and ELF writer, then AArch64. Measuring token cost and first-try correctness against C and Rust on a small LLM-written benchmark comes after the milestone.

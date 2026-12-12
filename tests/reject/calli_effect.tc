@@ -1,0 +1,10 @@
+;; expect-diag effect_missing
+(module @r.calli_effect
+  (lang 0)
+  (fn @f (params %g (fnty i64 (rets i64) (eff !trap)) %x i64) (rets i64) (eff)
+    (block ^entry (in %g (fnty i64 (rets i64) (eff !trap)) %x i64)
+      (let %y (calli %g %x))
+      (ret %y)
+    )
+  )
+)

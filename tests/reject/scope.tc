@@ -1,0 +1,12 @@
+;; expect-diag unbound_name
+(module @r.scope
+  (lang 0)
+  (fn @f (params %a i64) (rets i64) (eff)
+    (block ^entry (in %a i64)
+      (br ^next)
+    )
+    (block ^next (in)
+      (ret %a)
+    )
+  )
+)

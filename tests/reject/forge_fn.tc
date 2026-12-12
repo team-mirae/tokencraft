@@ -1,0 +1,10 @@
+;; expect-diag type_mismatch
+(module @r.forge_fn
+  (lang 0)
+  (fn @f (params %x i64) (rets i64) (eff)
+    (block ^entry (in %x i64)
+      (let %g (bitcast i64 (fnty i64 (rets i64) (eff)) %x))
+      (ret %x)
+    )
+  )
+)

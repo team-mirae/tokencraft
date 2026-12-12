@@ -1,0 +1,10 @@
+;; expect-diag type_mismatch
+(module @r.types
+  (lang 0)
+  (fn @f (params %a i64) (rets i32) (eff)
+    (block ^entry (in %a i64)
+      (let %s (add i32 %a 1))
+      (ret %s)
+    )
+  )
+)

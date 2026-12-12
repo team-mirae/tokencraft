@@ -1,0 +1,6 @@
+;; expect-diag duplicate_name
+(module @r.duplicate
+  (lang 0)
+  (const @k i64 1)
+  (const @k i64 2)
+)

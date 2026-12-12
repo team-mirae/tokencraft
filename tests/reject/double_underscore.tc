@@ -1,0 +1,5 @@
+;; expect-diag lex
+(module @r.double_underscore
+  (lang 0)
+  (const @max__len i64 4)
+)

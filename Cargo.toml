@@ -1,0 +1,13 @@
+[package]
+name = "tokencraft"
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+description = "tokencraft: an agent-first programming language. Stateless command-line toolchain."
+repository = "https://github.com/team-mirae/tokencraft"
+publish = false
+
+[dependencies]
+
+[profile.release]
+codegen-units = 1

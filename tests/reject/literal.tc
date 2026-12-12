@@ -1,0 +1,10 @@
+;; expect-diag bad_literal
+(module @r.literal
+  (lang 0)
+  (fn @f (params %a i8) (rets i8) (eff)
+    (block ^entry (in %a i8)
+      (let %b (add i8 %a 300))
+      (ret %b)
+    )
+  )
+)

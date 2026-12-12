@@ -1,0 +1,10 @@
+;; expect-diag core_nesting
+(module @r.nesting
+  (lang 0)
+  (fn @f (params %a i64) (rets i64) (eff)
+    (block ^entry (in %a i64)
+      (let %s (add i64 %a (mul i64 %a 2)))
+      (ret %s)
+    )
+  )
+)

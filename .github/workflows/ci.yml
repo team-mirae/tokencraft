@@ -1,0 +1,45 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal --component rustfmt && rustup default stable
+      - name: Formatting
+        run: cargo fmt --check
+      - name: Build
+        run: cargo build --release --locked
+      - name: Tests
+        run: tests/run.sh target/release/tokencraft
+      - name: Interpreter output
+        run: target/release/tokencraft test examples/core.tc tests/ops.tc tests/control.tc > interpreter-${{ matrix.arch }}.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: interpreter-${{ matrix.arch }}
+          path: interpreter-${{ matrix.arch }}.txt
+
+  same-on-both:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+      - name: The interpreter gives the same output on amd64 and arm64
+        run: diff interpreter-amd64/interpreter-amd64.txt interpreter-arm64/interpreter-arm64.txt
