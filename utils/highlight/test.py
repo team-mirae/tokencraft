@@ -61,6 +61,26 @@ got = [s.split(".")[0] for t, s in highlight.tokens("(ret %x) ;; not allowed")[0
 check(got == ["invalid"], f"a comment after code: {got}")
 check("tc-k" in highlight.to_html("(fn @f"), "html classes")
 
+# 5. the JavaScript engine, which a web page uses, gives the same tokens as this one on every file
+import shutil, subprocess
+if shutil.which("node"):
+    js = subprocess.run(["node", os.path.join(os.path.dirname(highlight.GRAMMAR), "..", "highlight.js"), "--scopes"] + valid,
+                        capture_output=True, text=True, encoding="latin-1")
+    mine = []
+    for path in valid:
+        for n, line in enumerate(highlight.tokens(open(path, encoding="latin-1").read()), 1):
+            col = 1
+            for t, scope in line:
+                if scope: mine.append(f"{path}\t{n}:{col}\t{scope}\t{t}")
+                col += len(t)
+    theirs = js.stdout.split("\n")[:-1]
+    check(js.returncode == 0, f"highlight.js failed: {js.stderr[:200]}")
+    differ = [f"{a!r} vs {b!r}" for a, b in zip(mine, theirs) if a != b]
+    check(len(mine) == len(theirs) and not differ, f"highlight.js and highlight.py differ: {len(mine)} and {len(theirs)} tokens; {differ[:2]}")
+    engines = "both engines agree" if len(mine) == len(theirs) and not differ else "the engines differ"
+else:
+    engines = "node not found, so highlight.js was not compared"
+
 for f in fails: print("FAIL", f)
-print(f"highlight: {len(toolchain)} keywords, {len(valid)} files, {count} tokens, {len(fails)} failures")
+print(f"highlight: {len(toolchain)} keywords, {len(valid)} files, {count} tokens, {engines}, {len(fails)} failures")
 sys.exit(1 if fails else 0)

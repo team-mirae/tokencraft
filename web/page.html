@@ -6,76 +6,7 @@
 <title>tokencraft</title>
 <meta name="description" content="tokencraft, an agent-first programming language from Mirae Research: one program compiled to x86-64 and AArch64 by its own toolchain.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<style>
-:root {
-  --bg: #ffffff; --surface: #f6f4f4; --border: #e2dcdc; --text: #000000;
-  --muted: #5c5757; --accent: #9f0000; --accent-soft: #f5e3e3;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #000000; --surface: #121010; --border: #2b2525; --text: #ffffff;
-    --muted: #a59f9f; --accent: #e04a4a; --accent-soft: #2a0a0a;
-  }
-}
-:root[data-theme="dark"] {
-  --bg: #000000; --surface: #121010; --border: #2b2525; --text: #ffffff;
-  --muted: #a59f9f; --accent: #e04a4a; --accent-soft: #2a0a0a;
-}
-* { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
-body {
-  margin: 0; background: var(--bg); color: var(--text);
-  font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
-}
-main, header, footer { max-width: 1120px; margin: 0 auto; padding: 0 16px; }
-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 28px; padding-bottom: 28px; }
-header img { display: block; height: 34px; width: auto; }
-header nav a { margin-left: 20px; }
-a { color: var(--accent); text-decoration: none; }
-a:hover { text-decoration: underline; }
-h1 { font-size: clamp(30px, 5.2vw, 52px); line-height: 1.08; letter-spacing: -0.02em; margin: 40px 0 20px; max-width: 16em; }
-h1 em { font-style: normal; color: var(--accent); }
-h2 { font-size: 22px; letter-spacing: -0.01em; margin: 64px 0 6px; padding-top: 20px; border-top: 2px solid var(--text); }
-.lede { font-size: 19px; max-width: 44em; margin: 0 0 12px; }
-.note { color: var(--muted); max-width: 52em; margin: 0 0 20px; }
-.stamp { color: var(--muted); font-size: 14px; margin: 20px 0 0; }
-code, pre, .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
-code { font-size: 0.92em; }
-pre {
-  margin: 0; padding: 14px 16px; background: var(--surface); border: 1px solid var(--border);
-  font-size: 12.5px; line-height: 1.5; overflow: auto; tab-size: 2;
-}
-pre.tall { max-height: 620px; }
-pre .c { color: var(--muted); }
-pre .k { font-weight: 700; }
-pre .a { color: var(--muted); }
-pre .h { color: var(--muted); }
-pre .l { font-weight: 700; color: var(--accent); }
-/* tokencraft source, classified by utils/highlight: one accent, the rest in weight and grey */
-pre .tc-c { color: var(--muted); font-style: italic; }
-pre .tc-p, pre .tc-s { color: var(--muted); }
-pre .tc-k, pre .tc-def { font-weight: 700; }
-pre .tc-kc, pre .tc-lb, pre .tc-e { color: var(--accent); }
-pre .tc-x { background: var(--accent-soft); }
-.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
-.pane h3 { font-size: 15px; margin: 0 0 8px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.pane h3 span { font-weight: 400; color: var(--muted); font-size: 13px; }
-table { width: 100%; border-collapse: collapse; font-size: 15px; }
-th, td { text-align: left; vertical-align: top; padding: 10px 12px 10px 0; border-bottom: 1px solid var(--border); }
-thead th { border-bottom: 2px solid var(--text); font-size: 15px; }
-tbody th { font-weight: 400; color: var(--muted); width: 9.5em; }
-td.mono, td .mono { font-size: 12.5px; word-break: break-all; }
-.num { font-variant-numeric: tabular-nums; }
-.yes { color: var(--accent); font-weight: 700; }
-.scroll { overflow-x: auto; }
-footer { color: var(--muted); font-size: 14px; padding-top: 28px; padding-bottom: 48px; margin-top: 72px; border-top: 1px solid var(--border); }
-@media (max-width: 760px) {
-  .two { grid-template-columns: minmax(0, 1fr); }
-  header nav a { margin-left: 14px; }
-  h2 { margin-top: 48px; }
-  tbody th { width: 6.5em; }
-}
-</style>
+<link rel="stylesheet" href="site.css">
 </head>
 <body>
 <header>
@@ -86,6 +17,7 @@ footer { color: var(--muted); font-size: 14px; padding-top: 28px; padding-bottom
     </picture>
   </a>
   <nav>
+    <a href="play.html">Playground</a>
     <a href="https://github.com/team-mirae/tokencraft/releases/latest">Download</a>
     <a href="https://github.com/team-mirae/tokencraft/blob/main/docs/spec.md">Spec</a>
     <a href="https://github.com/team-mirae/tokencraft">GitHub</a>
@@ -94,6 +26,7 @@ footer { color: var(--muted); font-size: 14px; padding-top: 28px; padding-bottom
 <main>
   <h1>One program, compiled for two machines by <em>its own toolchain</em>.</h1>
   <p class="lede">tokencraft is an agent-first programming language from Mirae Research. Agents write it, read it and patch it, and it owns its stack from the command line to the bytes of the executable.</p>
+  <p class="lede"><a href="play.html">Try it in your browser</a>: the same toolchain runs on a page, with a command box for your AI agent.</p>
   <p class="note">This page shows the first milestone. One Core program, <code>examples/milestone.tc</code>, is compiled to x86-64 and to AArch64 by tokencraft&rsquo;s own code generators, instruction encoders and ELF writer, with no LLVM, no assembler, no linker and no libc. Each binary then runs on a machine of its own architecture and must print exactly what the reference interpreter prints.</p>
   <p class="stamp">Everything below was produced by continuous integration at commit <a class="mono" href="{{commit_url}}">{{commit_short}}</a>{{run_link}}. The page only displays it.</p>
 

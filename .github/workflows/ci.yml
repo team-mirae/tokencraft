@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Rust toolchain
-        run: rustup toolchain install stable --profile minimal --component rustfmt && rustup default stable
+        run: rustup toolchain install stable --profile minimal --component rustfmt --target wasm32-unknown-unknown && rustup default stable
       - name: Formatting
         run: cargo fmt --check
       - name: Build
@@ -46,6 +46,13 @@ jobs:
           mv status.txt out/status-${{ matrix.arch }}.txt
           diff want.txt out/output-${{ matrix.arch }}.txt
           diff want-status.txt out/status-${{ matrix.arch }}.txt
+      # the playground runs the toolchain as WebAssembly: built here, driven by boxes of commands
+      # as an agent types them, and its two builds compared byte for byte with the native ones
+      - name: The toolchain as WebAssembly, and the playground's commands
+        run: |
+          cargo rustc --lib --release --locked --target wasm32-unknown-unknown --crate-type cdylib
+          cp target/wasm32-unknown-unknown/release/tokencraft.wasm out/tokencraft.wasm
+          node web/test.js out/tokencraft.wasm --built out
       - name: Interpreter output
         run: |
           target/release/tokencraft test examples/core.tc examples/milestone.tc examples/collections.tc tests/*.tc > out/interpreter.txt
@@ -84,9 +91,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-      - name: Assemble the product page from what the runners produced
+      - name: Assemble the product page and the playground from what the runners produced
         run: >
-          python3 web/assemble.py --amd64 built-on-amd64 --arm64 built-on-arm64 --out site
+          python3 web/assemble.py --amd64 built-on-amd64 --arm64 built-on-arm64
+          --wasm built-on-amd64/tokencraft.wasm --out site
           --commit ${{ github.sha }}
           --run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       - uses: actions/upload-artifact@v4

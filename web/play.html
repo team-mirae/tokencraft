@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tokencraft playground</title>
+<meta name="description" content="Write, check, test, run and compile tokencraft in your browser. The toolchain itself runs on this page, compiled to WebAssembly, and a command box lets an AI agent in your browser work on the program with you.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="site.css">
+<style>
+h1 { margin-top: 24px; }
+h2 { margin-top: 48px; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; }
+.bar .gap { flex: 1; }
+button, select {
+  font: inherit; font-size: 14px; color: var(--text); background: var(--bg);
+  border: 1px solid var(--text); border-radius: 0; padding: 7px 14px; cursor: pointer;
+}
+button:hover { background: var(--surface); }
+button.go { background: var(--accent); border-color: var(--accent); color: #ffffff; font-weight: 700; }
+button.go:hover { background: var(--accent); filter: brightness(1.12); }
+button:disabled { opacity: 0.5; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.work { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; align-items: start; }
+.mono-box, .editor, .editor pre, .editor textarea, .gutter {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 12.5px; line-height: 1.5; letter-spacing: 0; tab-size: 2;
+}
+/* the editor: a textarea whose text is clear, over the same text coloured by utils/highlight */
+.editor { display: grid; grid-template-columns: auto minmax(0, 1fr); height: 600px; background: var(--surface); border: 1px solid var(--border); }
+.editor:focus-within { border-color: var(--text); }
+.gutter { margin: 0; padding: 14px 10px 40px 12px; overflow: hidden; text-align: right; color: var(--muted); white-space: pre; user-select: none; border-right: 1px solid var(--border); }
+.gutter b { color: #ffffff; background: var(--accent); font-weight: 700; }
+.code { position: relative; overflow: hidden; }
+.code pre, .code textarea {
+  position: absolute; top: 0; left: 0; width: 100%; height: 100%; margin: 0; border: 0;
+  white-space: pre; overflow-wrap: normal; word-break: normal;
+}
+.code pre { padding: 14px 40px 40px 16px; overflow: hidden; background: none; pointer-events: none; max-height: none; }
+.code textarea { padding: 14px 16px; overflow: auto; resize: none; outline: none; background: transparent; color: transparent; caret-color: var(--text); }
+.code textarea::selection { background: rgba(159, 0, 0, 0.22); color: transparent; }
+#status { font-size: 14px; margin: 0 0 8px; min-height: 1.55em; }
+#status b { color: var(--accent); }
+.out h3, .agent h3 { font-size: 15px; margin: 0 0 8px; }
+.out pre { max-height: 262px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.out .label { color: var(--muted); font-size: 13px; margin: 12px 0 4px; }
+.built { font-size: 14px; margin: 12px 0 0; padding: 10px 0 0; border-top: 1px solid var(--border); }
+.built .mono { font-size: 12px; word-break: break-all; color: var(--muted); }
+details summary { cursor: pointer; color: var(--accent); font-size: 14px; margin: 6px 0; }
+details pre { max-height: 420px; }
+.stdin textarea { width: 100%; height: 84px; }
+textarea.mono-box { display: block; width: 100%; padding: 14px 16px; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 0; resize: vertical; }
+textarea.mono-box:focus { border-color: var(--text); outline: none; }
+/* the agent's box: large on purpose, so an agent finds it and a person can read along */
+.agent { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+#agent-in { height: 520px; font-size: 14px; border: 2px solid var(--text); }
+#agent-out { height: 520px; max-height: none; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent .bar { margin: 10px 0 0; }
+.agent .hint { color: var(--muted); font-size: 13px; }
+.ask { border-left: 3px solid var(--accent); padding: 2px 0 2px 14px; margin: 0 0 20px; max-width: 52em; }
+.ask code { font-size: 13.5px; }
+@media (max-width: 900px) {
+  .work, .agent { grid-template-columns: minmax(0, 1fr); }
+  .editor { height: 460px; }
+  #agent-in { height: 320px; }
+  #agent-out { height: 420px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <a href="./" aria-label="tokencraft">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="tokencraft-white.svg">
+      <img src="tokencraft.svg" alt="tokencraft: for agents, by agents">
+    </picture>
+  </a>
+  <nav>
+    <a href="play.html">Playground</a>
+    <a href="https://github.com/team-mirae/tokencraft/releases/latest">Download</a>
+    <a href="https://github.com/team-mirae/tokencraft/blob/main/docs/spec.md">Spec</a>
+    <a href="https://github.com/team-mirae/tokencraft">GitHub</a>
+  </nav>
+</header>
+<main>
+  <h1>Try tokencraft <em>on this page</em>.</h1>
+  <p class="lede">This is the tokencraft toolchain itself, compiled to WebAssembly: the same checker, the same interpreter and the same two compilers as the command you download. Your program stays in your browser.</p>
+  <p class="stamp" id="stamp">Loading the toolchain&hellip;</p>
+
+  <h2 id="program">The program</h2>
+  <div class="bar">
+    <button class="go" data-do="run" title="Run @main in the interpreter">Run</button>
+    <button data-do="test" title="Run every (example ...) in the program">Test</button>
+    <button data-do="check" title="Types, effects and scope">Check</button>
+    <button data-do="build amd64" title="Compile to a static Linux executable for x86-64">Build amd64</button>
+    <button data-do="build arm64" title="Compile to a static Linux executable for AArch64">Build arm64</button>
+    <span class="gap"></span>
+    <label for="example" class="hint">Example</label>
+    <select id="example"><option value="">load&hellip;</option></select>
+    <button id="undo" title="Take back the last change made by a command">Undo</button>
+  </div>
+  <div class="work">
+    <div>
+      <div class="editor">
+        <pre class="gutter" id="gutter" aria-hidden="true"></pre>
+        <div class="code">
+          <pre id="paint" aria-hidden="true"></pre>
+          <textarea id="source" aria-label="The program, main.tc" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off"></textarea>
+        </div>
+      </div>
+      <details class="stdin">
+        <summary>Standard input</summary>
+        <textarea id="stdin" class="mono-box" aria-label="Standard input for run and test" spellcheck="false" placeholder="what @rt.read will read"></textarea>
+      </details>
+    </div>
+    <div class="out">
+      <h3>Output</h3>
+      <p id="status">Nothing has run yet.</p>
+      <div id="result"></div>
+      <div id="built"></div>
+    </div>
+  </div>
+
+  <h2 id="agent">For your agent</h2>
+  <p class="note">This box is for an AI agent that works in your browser, such as Claude in Chrome. It types commands to read the program, change it and run it, and the result comes back beside it as plain text, so it does not have to drive the editor above key by key. You can type in it too.</p>
+  <p class="ask">Ask your agent something like: <code>On this page, use the box under &ldquo;For your agent&rdquo; to write a tokencraft program that prints the first twenty primes, and test it. Start by reading its help.</code></p>
+  <div class="agent">
+    <div>
+      <h3><label for="agent-in">Commands</label></h3>
+      <textarea id="agent-in" class="mono-box" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" placeholder="help"></textarea>
+      <div class="bar">
+        <button class="go" id="agent-go">Run commands</button>
+        <button id="agent-clear">Clear</button>
+        <span class="hint">or Ctrl+Enter. The box empties when its commands have run.</span>
+      </div>
+    </div>
+    <div>
+      <h3>Result</h3>
+      <pre id="agent-out" aria-live="polite"></pre>
+    </div>
+  </div>
+</main>
+<footer>
+  tokencraft is open source under the <a href="https://github.com/team-mirae/tokencraft/blob/main/LICENSE">MIT License</a>. &copy; 2026 Mirae Research.
+</footer>
+<script src="highlight.js"></script>
+<script src="playground.js"></script>
+<script>
+(async function () {
+  const $ = (id) => document.getElementById(id);
+  const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const source = $('source'), paint = $('paint'), gutter = $('gutter');
+  const buttons = Array.from(document.querySelectorAll('button'));
+  const EXAMPLES = ['milestone', 'collections', 'core'];
+  const KEEP = 'tokencraft.playground.source';
+  $('agent-out').textContent = tokencraftPlayground.HELP;
+
+  let hl, session;
+  try {
+    const text = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.text(); };
+    const [grammar, bytes, ...sources] = await Promise.all([
+      text('tokencraft.tmLanguage.json'),
+      fetch('tokencraft.wasm').then((r) => { if (!r.ok) throw new Error(`tokencraft.wasm: ${r.status}`); return r.arrayBuffer(); }),
+      ...EXAMPLES.map((n) => text(`${n}.tc`)),
+    ]);
+    hl = tokencraftHighlight(JSON.parse(grammar));
+    const examples = {};
+    EXAMPLES.forEach((n, k) => { examples[n] = sources[k]; });
+    const call = tokencraftPlayground.toolchain(await WebAssembly.compile(bytes));
+    session = tokencraftPlayground.session(call, examples);
+    const version = await call(['version']);
+    $('stamp').innerHTML = `Running <span class="mono">${esc(version.out.trim())}</span>, ${bytes.byteLength.toLocaleString('en')} bytes of WebAssembly built from commit <a class="mono" href="{{commit_url}}">{{commit_short}}</a>. Programs get ${(tokencraftPlayground.MEM >> 20)} MiB of memory here unless <span class="mono">mem</span> says otherwise.`;
+    let kept = null;
+    try { kept = localStorage.getItem(KEEP); } catch (e) { /* no storage: start from the example */ }
+    session.source = kept !== null && kept.trim() !== '' ? kept : examples.milestone;
+  } catch (e) {
+    $('stamp').textContent = `The toolchain did not load (${e.message}). Reload the page to try again.`;
+    buttons.forEach((b) => { b.disabled = true; });
+    return;
+  }
+  for (const n of EXAMPLES) $('example').add(new Option(n, n));
+
+  // the lines the last diagnostics named, marked in the gutter
+  function marked() {
+    const at = new Set();
+    if (session.last && session.last.source === session.source) {
+      for (const line of session.last.out.split('\n')) {
+        const m = line.startsWith('(diag') && /\(line (\d+)\)/.exec(line);
+        if (m) at.add(Number(m[1]));
+      }
+    }
+    return at;
+  }
+  function draw() {
+    const text = source.value, at = marked();
+    paint.innerHTML = hl.html(text) + '\n';
+    const n = text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
+    gutter.innerHTML = Array.from({ length: Math.max(n, 1) }, (_, k) => (at.has(k + 1) ? `<b>${k + 1}</b>` : String(k + 1))).join('\n');
+    follow();
+  }
+  function follow() {
+    paint.scrollTop = source.scrollTop; paint.scrollLeft = source.scrollLeft; gutter.scrollTop = source.scrollTop;
+  }
+  function listing(text) {
+    return text.replace(/\n$/, '').split('\n').map((line) => {
+      const m = /^(  )([0-9a-f]+)(  )((?:[0-9a-f]{2} )*[0-9a-f]{2})( +)(.*)$/.exec(line);
+      if (line.trimStart().startsWith(';;')) return `<span class="c">${esc(line)}</span>`;
+      if (m) return `  <span class="a">${m[2]}</span>  <span class="h">${m[4]}</span>${m[5]}${esc(m[6])}`;
+      return line.startsWith(' ') ? esc(line) : `<span class="l">${esc(line)}</span>`;
+    }).join('\n');
+  }
+  const links = {};
+  function show() {
+    if (source.value !== session.source) { source.value = session.source; }
+    $('stdin').value = session.stdin;
+    try { localStorage.setItem(KEEP, session.source); } catch (e) { /* no storage */ }
+    draw();
+    const last = session.last;
+    if (last) {
+      $('status').innerHTML = `<span class="mono">${esc(last.command)}</span> gave exit status <b>${last.status}</b>${last.status === 0 ? '' : ' (not 0: see below)'}`;
+      const part = (label, text) => (text === '' ? '' : `<p class="label">${label}</p><pre>${esc(text.length > 60000 ? text.slice(0, 40000) + `\n[... ${text.length - 55000} characters left out here ...]\n` + text.slice(-15000) : text)}</pre>`);
+      $('result').innerHTML = (part('Standard output', last.out) + part('Standard error', last.err)) || '<p class="label">It printed nothing.</p>';
+    }
+    let html = '';
+    for (const t of ['amd64', 'arm64']) {
+      const b = session.built[t];
+      if (!b) continue;
+      if (!links[t] || links[t].sha256 !== b.sha256) {
+        if (links[t]) URL.revokeObjectURL(links[t].url);
+        links[t] = { sha256: b.sha256, url: URL.createObjectURL(new Blob([b.bytes], { type: 'application/octet-stream' })) };
+      }
+      html += `<div class="built"><a href="${links[t].url}" download="main-${t}">main-${t}</a>, ${b.bytes.length.toLocaleString('en')} bytes, a static Linux executable for ${t === 'amd64' ? 'x86-64' : 'AArch64'}${b.source === session.source ? '' : ' (of the program before its last change)'}`
+        + `<div class="mono">sha256 ${b.sha256}</div><details><summary>Its listing</summary><pre>${listing(b.listing)}</pre></details></div>`;
+    }
+    $('built').innerHTML = html;
+  }
+  // one box of commands, from a button or from the agent's box; returns the result as text
+  let busy = Promise.resolve();
+  function carry(text) {
+    const next = busy.then(async () => {
+      session.source = source.value;
+      session.stdin = $('stdin').value;
+      buttons.forEach((b) => { b.disabled = true; });
+      $('status').textContent = 'Working…';
+      await new Promise((r) => setTimeout(r, 0));
+      try {
+        return await session.do(text);
+      } finally {
+        buttons.forEach((b) => { b.disabled = false; });
+        if (!session.last) $('status').textContent = 'Nothing has run yet.';
+        show();
+      }
+    });
+    busy = next.catch(() => {});
+    return next;
+  }
+
+  source.addEventListener('input', () => { session.source = source.value; draw(); try { localStorage.setItem(KEEP, source.value); } catch (e) { /* no storage */ } });
+  source.addEventListener('scroll', follow);
+  source.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      document.execCommand('insertText', false, '  ');
+    }
+  });
+  $('stdin').addEventListener('input', () => { session.stdin = $('stdin').value; });
+  // a button is one command; if the command itself is refused, the reason goes where the status is
+  async function press(text) {
+    const refused = (await carry(text)).split('\n').find((l) => l.startsWith('error: '));
+    if (refused) $('status').textContent = refused.slice(7);
+  }
+  document.querySelectorAll('button[data-do]').forEach((b) => b.addEventListener('click', () => press(b.dataset.do)));
+  $('undo').addEventListener('click', () => press('undo'));
+  $('example').addEventListener('change', () => { const n = $('example').value; $('example').value = ''; if (n) press(`example ${n}`); });
+  async function agent() {
+    const box = $('agent-in'), text = box.value;
+    if (text.trim() === '') { $('agent-out').textContent = tokencraftPlayground.HELP; return; }
+    $('agent-out').textContent = 'Working…';
+    try {
+      $('agent-out').textContent = await carry(text);
+      box.value = '';
+    } catch (e) {
+      $('agent-out').textContent = `error: the page itself failed: ${e.message}`;
+    }
+    $('agent-out').scrollTop = 0;
+  }
+  $('agent-go').addEventListener('click', agent);
+  $('agent-clear').addEventListener('click', () => { $('agent-in').value = ''; $('agent-in').focus(); });
+  $('agent-in').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); agent(); } });
+  // for an agent that can run JavaScript on the page: the same commands, the same text back
+  window.tokencraft = {
+    do: carry,
+    help: tokencraftPlayground.HELP,
+    get source() { return source.value; },
+  };
+  show();
+})();
+</script>
+</body>
+</html>
