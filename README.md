@@ -87,6 +87,12 @@ Heap memory and containers come from four modules written in tokencraft. They ar
 | `@std.list` | A doubly linked list whose nodes keep their address |
 | `@std.map` | A hash map with a fixed hash that is walked in the order keys were put, so output never depends on the machine |
 
+The developer does not manage memory: a program allocates and never frees. The toolchain watches for what can go wrong instead. Every program has a memory budget, 1 GiB unless `--mem N` says otherwise, enforced identically by the interpreter and by a binary, so a program that allocates without end stops with one line that names the instruction that asked:
+
+```lisp
+(trap 5 "out of memory" (at @std.arena/@grow/^full/0) (from @std.arena/@alloc/^grow/0 @std.vec/@reserve/^copy/2 @std.vec/@extend/^entry/0 @std.vec/@push/^entry/0 @r.runaway/@remember/^entry/2 @r.runaway/@main/^loop/0))
+```
+
 There are no generics. A container is given the size of its elements once, as a number, and elements go in and out by address, so one set of routines serves every type. `at` and `pop` are bounds-checked; everything else about an element's address is the caller's to get right, which is why the library is `!raw`. [The standard library](docs/spec.md#the-standard-library) in the spec lists every function.
 
 ```sh

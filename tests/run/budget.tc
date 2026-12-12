@@ -1,0 +1,28 @@
+;; mem 1000000
+;; expect-exit 115
+;; the memory budget is counted in the bytes asked for: 15 blocks of 65536 fit in 1000000, then
+;; the 16960 bytes that are left, then nothing, not even one byte
+(module @r.budget
+  (lang 0)
+  (fn @main (params) (rets i32) (eff !alloc)
+    (block ^entry (in)
+      (br ^take 0)
+    )
+    (block ^take (in %n i32)
+      (let %p (call @rt.pages 65536))
+      (let %none (eq ptr %p 0))
+      (let %n2 (add i32 %n 1))
+      (cbr %none (to ^rest %n) (to ^take %n2))
+    )
+    (block ^rest (in %n i32)
+      (let %p (call @rt.pages 16960))
+      (let %q (call @rt.pages 1))
+      (let %fits (ne ptr %p 0))
+      (let %full (eq ptr %q 0))
+      (let %both (and bool %fits %full))
+      (let %bonus (sel i32 %both 100 50))
+      (let %r (add i32 %n %bonus))
+      (ret %r)
+    )
+  )
+)

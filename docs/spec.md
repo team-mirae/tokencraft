@@ -256,7 +256,9 @@ Names under `@rt.` belong to the runtime. They are built in, so every module can
 
 `@rt.write` checks its arguments in this order, on every target and in the interpreter alike: an `fd` other than 1 (standard output) or 2 (standard error) returns -9; `n < 0` returns -22; `n = 0` returns 0 without reading memory; otherwise all `n` bytes are written and `n` is returned. The bytes must lie inside one live region, like any `!raw` access. On the targets it is the `write` system call, repeated until every byte is out; if the system refuses, the negated error number is returned.
 
-`@rt.pages` is where heap memory comes from: every allocator is written in tokencraft on top of it. The memory is zero-filled, aligned to at least 4096 bytes, and lives until the process ends; nothing gives it back in v0. `n <= 0` returns address 0 without asking the system, and so does a size the system refuses, so a caller must test the result before using it. On the targets it is an anonymous private `mmap`, which rounds `n` up to whole pages; a program may use only the `n` bytes it asked for. A build includes a runtime function only if the program can reach it.
+`@rt.pages` is where heap memory comes from: every allocator is written in tokencraft on top of it. The memory is zero-filled, aligned to at least 4096 bytes, and lives until the process ends; nothing gives it back in v0. `n <= 0` returns address 0 without asking the system, and so does a size the system refuses, so a caller must test the result before using it.
+
+**The memory budget.** A program has a memory budget: the most bytes `@rt.pages` hands out in all, counted as the `n` of each call it granted. A call that would take the total past the budget returns address 0, exactly as if the system had refused. The budget is 1 GiB unless `--mem N` gives another number of bytes to `run`, `test` or `build`; a binary carries its budget inside. Because the count is of bytes asked for, not of what a machine has, the interpreter and a binary of the same program refuse the very same call, on every machine. On the targets it is an anonymous private `mmap`, which rounds `n` up to whole pages; a program may use only the `n` bytes it asked for. A build includes a runtime function only if the program can reach it.
 
 ### Modules
 
@@ -308,8 +310,9 @@ The reference interpreter (`tokencraft test`) had to decide a few points this dr
 - **Memory outside `!raw` guarantees:** a load or store outside every live region (a data item, a live frame slot) is undefined behaviour on the targets; the interpreter stops and reports it as `undefined` with the path, instead of guessing a value.
 - **Fuel:** termination is not tracked, so `tokencraft test` and `tokencraft run` stop after a step budget (`--fuel N`, 100 million by default) and report `limit`. A call to a runtime function is one step.
 - **Captured output:** the interpreter keeps what a program writes in memory, and reports `limit` once standard output and standard error together pass 64 MiB.
-- **Heap in the interpreter:** each `@rt.pages` call is a live region of exactly `n` bytes, so a read or write past them is reported as `undefined` even where a real page would have slack. The interpreter does not guess how much memory a machine has: once all `@rt.pages` memory together would pass 1 GiB it reports `limit` instead of returning address 0.
+- **Heap in the interpreter:** each `@rt.pages` call is a live region of exactly `n` bytes, so a read or write past them is reported as `undefined` even where a real page would have slack.
 - **`tail` to a runtime function** frees the frame and then acts like a return of the function's results, so a buffer in the caller's own frame is already dead when `@rt.write` reads it.
+- **`--mem N`** sets the memory budget for `run`, `test` and `build`.
 - **`tokencraft run`:** runs `@main` and is the oracle the backends are compared against. It writes what the program wrote to standard output and standard error, and exits with the low 8 bits of `@main`'s result. A trap adds the one trap line on standard error and exits with status 70. Failures only the interpreter can see (`undefined`, `limit`, `unsupported`) add one line of the same shape and exit with status 3; a file that does not check prints its diagnostics on standard error and exits with status 1.
 
 ### Surface lowering
@@ -369,7 +372,9 @@ There are no generics (decision 3), so library routines take sizes as values and
 
 **Hanging memory** is memory the program has no way to obtain again. An object that a list and an array both referred to is hanging once every reference to it has been abandoned: when it was removed from both, or when the list and the array are themselves hanging. Any part of it hangs with it; a field of the object is not kept by a reference that no longer exists. Memory is not hanging while some chain of addresses, starting from a value the program still holds, leads to any byte of it.
 
-Detection of hanging memory and of runaways is not built yet. Today the interpreter stops a program whose heap passes 1 GiB and reports `limit`; a binary runs until the system refuses it memory. What is built is the trace on every trap, which is what will make a stop for lack of memory point at the program's own instruction.
+**A runaway is stopped by the memory budget.** A program that allocates without end reaches its budget, `@rt.pages` returns address 0, and the arena traps with code 5. The trap's trace names the instruction of the program that asked for the memory, and it is the same instruction in the interpreter and in a binary, because both count the same bytes against the same number. A runaway therefore ends in one line that says where, instead of a machine out of memory or a process killed by the system with no word.
+
+Detection of hanging memory is not built yet.
 
 ### `@std.arena`
 

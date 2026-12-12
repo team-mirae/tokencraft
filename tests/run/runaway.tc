@@ -1,0 +1,30 @@
+;; mem 1048576
+;; expect-exit 70
+;; expect-stderr (trap 5 "out of memory" (at @std.arena/@grow/^full/0) (from @std.arena/@alloc/^grow/0 @std.vec/@reserve/^copy/2 @std.vec/@extend/^entry/0 @std.vec/@push/^entry/0 @r.runaway/@remember/^entry/2 @r.runaway/@main/^loop/0))
+;; a program that allocates without end is stopped at its memory budget, and the trap names the
+;; instruction of the program that asked: the same one in the interpreter and in a binary
+(module @r.runaway
+  (lang 0)
+  (use @std.arena)
+  (use @std.vec)
+  (fn @remember (params %v ptr %x i64) (rets) (eff !alloc !raw !trap)
+    (block ^entry (in %v ptr %x i64)
+      (let %s (stack 8 8))
+      (do (store i64 %s %x))
+      (do (call @std.vec.push %v %s))
+      (ret)
+    )
+  )
+  (fn @main (params) (rets i32) (eff !alloc !raw !trap)
+    (block ^entry (in)
+      (let %a (call @std.arena.new 0))
+      (let %v (call @std.vec.new %a 8))
+      (br ^loop %v 0)
+    )
+    (block ^loop (in %v ptr %i i64)
+      (do (call @remember %v %i))
+      (let %i2 (add i64 %i 1))
+      (br ^loop %v %i2)
+    )
+  )
+)

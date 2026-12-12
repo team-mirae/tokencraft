@@ -20,9 +20,9 @@ use syntax::{Expect, File, Item, Node, Ty};
 
 const USAGE: &str = "(usage
   (tokencraft check FILE...)
-  (tokencraft test [--fuel N] FILE...)
-  (tokencraft run [--fuel N] FILE [MODULE...])
-  (tokencraft build --target amd64|arm64 [-o OUT] [--asm OUT] FILE [MODULE...])
+  (tokencraft test [--fuel N] [--mem N] FILE...)
+  (tokencraft run [--fuel N] [--mem N] FILE [MODULE...])
+  (tokencraft build --target amd64|arm64 [--mem N] [-o OUT] [--asm OUT] FILE [MODULE...])
   (tokencraft version))";
 
 fn load(path: &str) -> Result<(File, syntax::Node), Diag> {
@@ -242,7 +242,7 @@ fn cmd_check(files: &[String]) -> i32 {
     status
 }
 
-fn cmd_test(files: &[String], fuel: u64) -> i32 {
+fn cmd_test(files: &[String], fuel: u64, mem: u64) -> i32 {
     let set = Set::load(files);
     let c = set.check();
     let p = &c.program;
@@ -329,7 +329,7 @@ fn cmd_test(files: &[String], fuel: u64) -> i32 {
                 }
                 _ => unreachable!(),
             };
-            let mut mach = Machine::new(p, fuel);
+            let mut mach = Machine::new(p, fuel, mem);
             let out = mach.run(Callee::Fn(fi), argv);
             let (mut ok, mut got) = match (&out, expect, &want) {
                 (Outcome::Ok(vs), _, Some(w)) => {
@@ -389,7 +389,7 @@ fn cmd_test(files: &[String], fuel: u64) -> i32 {
 
 /// Runs @main of the first file under the interpreter; the other files are modules it may use. Standard output and error carry only what the program wrote,
 /// then one line on standard error if it did not return. This is the oracle for the backends.
-fn cmd_run(files: &[String], fuel: u64) -> i32 {
+fn cmd_run(files: &[String], fuel: u64, mem: u64) -> i32 {
     let set = Set::load(files);
     let c = set.check();
     let problems = set.problems(&c, files);
@@ -407,7 +407,7 @@ fn cmd_run(files: &[String], fuel: u64) -> i32 {
             return 1;
         }
     };
-    let mut mach = Machine::new(p, fuel);
+    let mut mach = Machine::new(p, fuel, mem);
     let out = mach.run(Callee::Fn(fi), vec![]);
     use std::io::Write;
     let wrote = std::io::stdout().write_all(&mach.out).and_then(|_| std::io::stdout().flush());
@@ -442,7 +442,7 @@ fn cmd_run(files: &[String], fuel: u64) -> i32 {
 
 /// Compiles the first file, with the other files as modules it may use, to a static Linux executable. It writes the executable only where -o
 /// says and the assembly listing only where --asm says; without either it just reports.
-fn cmd_build(files: &[String], target: build::Target, out: Option<&str>, asm: Option<&str>) -> i32 {
+fn cmd_build(files: &[String], target: build::Target, mem: u64, out: Option<&str>, asm: Option<&str>) -> i32 {
     let f = &files[0];
     let set = Set::load(files);
     let c = set.check();
@@ -453,7 +453,7 @@ fn cmd_build(files: &[String], target: build::Target, out: Option<&str>, asm: Op
         }
         return 1;
     }
-    let b = match build::build(&c.program, 0, target) {
+    let b = match build::build(&c.program, 0, target, mem) {
         Ok(b) => b,
         Err(e) => {
             println!("{}", Diag::new(e.code, e.path, e.line, e.msg).render(f));
@@ -495,19 +495,18 @@ fn write_file(path: &str, bytes: &[u8], executable: bool) -> std::io::Result<()>
     Ok(())
 }
 
-/// Splits `[--fuel N] FILE...`; None if the fuel is not a number.
-fn fuel_and_files(args: &[String]) -> Option<(u64, Vec<String>)> {
-    let mut fuel: u64 = 100_000_000;
-    let mut files = vec![];
+/// Splits `[--fuel N] [--mem N] FILE...`; None if a number is not one.
+fn limits_and_files(args: &[String]) -> Option<(u64, u64, Vec<String>)> {
+    let (mut fuel, mut mem, mut files) = (100_000_000u64, check::MEM_BUDGET, vec![]);
     let mut it = args.iter();
     while let Some(a) = it.next() {
-        if a == "--fuel" {
-            fuel = it.next().and_then(|n| n.parse().ok())?;
-        } else {
-            files.push(a.clone());
+        match a.as_str() {
+            "--fuel" => fuel = it.next().and_then(|n| n.parse().ok())?,
+            "--mem" => mem = it.next().and_then(|n| n.parse().ok())?,
+            _ => files.push(a.clone()),
         }
     }
-    Some((fuel, files))
+    Some((fuel, mem, files))
 }
 
 fn main() {
@@ -518,8 +517,8 @@ fn main() {
             0
         }
         Some("check") if args.len() > 1 => cmd_check(&args[1..]),
-        Some("test") => match fuel_and_files(&args[1..]) {
-            Some((fuel, files)) if !files.is_empty() => cmd_test(&files, fuel),
+        Some("test") => match limits_and_files(&args[1..]) {
+            Some((fuel, mem, files)) if !files.is_empty() => cmd_test(&files, fuel, mem),
             _ => {
                 println!("{}", USAGE);
                 2
@@ -527,11 +526,16 @@ fn main() {
         },
         Some("build") => {
             let (mut target, mut out, mut asm, mut files, mut bad) = (None, None, None, vec![], false);
+            let mut mem = check::MEM_BUDGET;
             let mut it = args[1..].iter();
             while let Some(a) = it.next() {
                 match a.as_str() {
                     "--target" => match it.next().and_then(|t| build::Target::parse(t)) {
                         Some(t) => target = Some(t),
+                        None => bad = true,
+                    },
+                    "--mem" => match it.next().and_then(|n| n.parse().ok()) {
+                        Some(n) => mem = n,
                         None => bad = true,
                     },
                     "-o" => out = it.next(),
@@ -541,7 +545,7 @@ fn main() {
             }
             match target {
                 Some(t) if !bad && !files.is_empty() => {
-                    cmd_build(&files, t, out.map(|s| s.as_str()), asm.map(|s| s.as_str()))
+                    cmd_build(&files, t, mem, out.map(|s| s.as_str()), asm.map(|s| s.as_str()))
                 }
                 _ => {
                     println!("{}", USAGE);
@@ -549,8 +553,8 @@ fn main() {
                 }
             }
         }
-        Some("run") => match fuel_and_files(&args[1..]) {
-            Some((fuel, files)) if !files.is_empty() => cmd_run(&files, fuel),
+        Some("run") => match limits_and_files(&args[1..]) {
+            Some((fuel, mem, files)) if !files.is_empty() => cmd_run(&files, fuel, mem),
             _ => {
                 println!("{}", USAGE);
                 2

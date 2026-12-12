@@ -191,6 +191,9 @@ pub struct Unit<'a> {
     /// The table of call sites, and the fixed pieces of a trap line: " (from", " ...", ")", ")\n".
     pub table: usize,
     pub pieces: [usize; 4],
+    /// The memory budget, and the 8 bytes of data where @rt.pages keeps how much it has handed out.
+    pub mem: u64,
+    pub mem_cell: usize,
 }
 
 impl<'a> Unit<'a> {
@@ -287,7 +290,7 @@ pub struct Built {
 
 /// Builds the program that starts at @main of module `root`. Only what @main can reach is built:
 /// the functions it calls or takes references of, in any module, and the data they name.
-pub fn build(p: &Program, root: usize, target: Target) -> Result<Built, BuildErr> {
+pub fn build(p: &Program, root: usize, target: Target, mem: u64) -> Result<Built, BuildErr> {
     let module = p.mods[root].name.as_str();
     let mpath = format!("@{}", module);
     let entry = entry(p, root).map_err(|msg| BuildErr { code: "no_main", path: mpath.clone(), line: 1, msg })?;
@@ -331,7 +334,7 @@ pub fn build(p: &Program, root: usize, target: Target) -> Result<Built, BuildErr
         strings.push((l, t.as_bytes().to_vec()));
         l
     });
-    let sites = vec![];
+    let (sites, mem_cell, uses_pages) = (vec![], a.label("tokencraft_rt_memory"), rt_reach[RT_PAGES]);
     let mut u = Unit {
         p,
         reach,
@@ -347,6 +350,8 @@ pub fn build(p: &Program, root: usize, target: Target) -> Result<Built, BuildErr
         sites,
         table,
         pieces,
+        mem,
+        mem_cell,
     };
     match target {
         Target::Amd64 => crate::x64::emit(&mut u)?,
@@ -384,6 +389,12 @@ pub fn build(p: &Program, root: usize, target: Target) -> Result<Built, BuildErr
         a.addrs[*l] = Some(at);
         data.extend_from_slice(&d.bytes);
         at += d.bytes.len() as u64;
+    }
+    if uses_pages {
+        at = align_up(at, 8);
+        data.resize((at - data_base) as usize, 0);
+        a.addrs[mem_cell] = Some(at);
+        data.extend_from_slice(&[0; 8]);
     }
     a.resolve().map_err(|msg| BuildErr { code: "too_far", path: mpath.clone(), line: 1, msg })?;
 

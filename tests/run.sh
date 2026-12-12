@@ -6,6 +6,8 @@ fail=0
 say() { printf '%s\n' "$*"; }
 # a file may name the other modules of its program on a line `;; with FILE...`
 with() { sed -n 's/^;; with //p' "$1"; }
+# and a memory budget on a line `;; mem N`
+mem() { sed -n 's/^;; mem \(.*\)/--mem \1/p' "$1"; }
 
 # 1. files whose examples must all pass
 for f in examples/core.tc examples/milestone.tc examples/collections.tc tests/*.tc tests/link/*.tc; do
@@ -34,8 +36,8 @@ done
 # 5. tokencraft run: the exit status, standard output and standard error named on the first lines
 for f in examples/milestone.tc examples/collections.tc tests/run/*.tc tests/link/app.tc; do
   want=$(sed -n 's/^;; expect-exit //p' "$f"); want=${want:-0}
-  out=$("$T" run "$f" $(with "$f") 2> /dev/null); st=$?
-  err=$("$T" run "$f" $(with "$f") 2>&1 > /dev/null)
+  out=$("$T" run $(mem "$f") "$f" $(with "$f") 2> /dev/null); st=$?
+  err=$("$T" run $(mem "$f") "$f" $(with "$f") 2>&1 > /dev/null)
   ok=1
   [ "$st" = "$want" ] || ok=0
   if grep -q '^;; expect-stderr ' "$f"; then [ "$err" = "$(sed -n 's/^;; expect-stderr //p' "$f")" ] || ok=0; else [ -z "$err" ] || ok=0; fi

@@ -227,6 +227,8 @@ pub enum Global {
 pub const RT_PREFIX: &str = "rt.";
 pub const RT_WRITE: usize = 0;
 pub const RT_PAGES: usize = 1;
+/// The memory budget of a program unless `--mem` says otherwise: the most @rt.pages hands out in all.
+pub const MEM_BUDGET: u64 = 1 << 30;
 
 /// One module of a program: its own names, and the modules it may name items of.
 pub struct ModInfo {

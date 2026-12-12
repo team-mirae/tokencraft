@@ -17,8 +17,6 @@ const STACK_BASE: u64 = 0x7f00_0000_0000;
 const HEAP_BASE: u64 = 0x1000_0000_0000;
 /// Memory from @rt.pages is page-aligned; the interpreter uses the largest page size of the targets.
 const PAGE: u64 = 0x1_0000;
-/// All memory from @rt.pages together stops at this size and reports `limit`.
-const HEAP_LIMIT: u64 = 1 << 30;
 const FN_BASE: u64 = 0x1000;
 const EXT_BASE: u64 = 0x0010_0000;
 const RT_BASE: u64 = 0x0030_0000;
@@ -38,6 +36,8 @@ pub struct Mem {
     /// Where the next memory from @rt.pages goes, and how much has been handed out.
     heap: u64,
     heap_used: u64,
+    /// The memory budget: @rt.pages refuses a request that would take the total past it.
+    budget: u64,
     data_addr: Vec<u64>,
     /// How many fn, extern and runtime functions exist, to tell a function address from a forged one.
     nfn: [u64; 3],
@@ -48,10 +48,17 @@ fn align_up(x: u64, a: u64) -> u64 {
 }
 
 impl Mem {
-    pub fn new(p: &Program) -> Mem {
+    pub fn new(p: &Program, budget: u64) -> Mem {
         let nfn = [p.fns.len() as u64, p.externs.len() as u64, p.rt.len() as u64];
-        let mut m =
-            Mem { regions: BTreeMap::new(), sp: STACK_BASE, heap: HEAP_BASE, heap_used: 0, data_addr: vec![], nfn };
+        let mut m = Mem {
+            regions: BTreeMap::new(),
+            sp: STACK_BASE,
+            heap: HEAP_BASE,
+            heap_used: 0,
+            budget,
+            data_addr: vec![],
+            nfn,
+        };
         let mut at = DATA_BASE;
         for d in &p.data {
             at = align_up(at, d.align);
@@ -91,9 +98,9 @@ impl Mem {
         self.sp = base + size.max(1) + GUARD;
         base
     }
-    /// A fresh zero-filled region of exactly `n` bytes, never freed. None once the limit is passed.
+    /// A fresh zero-filled region of exactly `n` bytes, never freed. None if it does not fit the budget.
     fn pages(&mut self, n: u64) -> Option<u64> {
-        if n > HEAP_LIMIT - self.heap_used {
+        if n > self.budget.saturating_sub(self.heap_used) {
             return None;
         }
         let base = self.heap;
@@ -194,8 +201,8 @@ enum Step {
 }
 
 impl<'a> Machine<'a> {
-    pub fn new(p: &'a Program, fuel: u64) -> Machine<'a> {
-        Machine { p, mem: Mem::new(p), fuel, out: vec![], err: vec![], trace: vec![] }
+    pub fn new(p: &'a Program, fuel: u64, budget: u64) -> Machine<'a> {
+        Machine { p, mem: Mem::new(p, budget), fuel, out: vec![], err: vec![], trace: vec![] }
     }
 
     fn frame(&self, c: Callee, args: Vec<Val>, path: &str) -> Result<Frame, Outcome> {
@@ -406,19 +413,10 @@ fn rt_call(mem: &mut Mem, out: &mut Vec<u8>, err: &mut Vec<u8>, i: usize, args: 
             int(n)
         }
         RT_PAGES => {
-            // a size the system would refuse gives address 0; how much memory a real machine
-            // has is not the interpreter's to guess, so past its own limit it stops instead
+            // address 0 for a size that is not positive or does not fit the memory budget: the
+            // budget is the same number in a binary, so both refuse the very same request
             let n = bits(args[0]) as i64;
-            if n <= 0 {
-                return Ok(vec![Val::P(0)]);
-            }
-            match mem.pages(n as u64) {
-                Some(a) => Ok(vec![Val::P(a)]),
-                None => Err(Outcome::Limit {
-                    msg: format!("memory from @rt.pages passed {} bytes", HEAP_LIMIT),
-                    path: String::new(),
-                }),
-            }
+            Ok(vec![Val::P(if n <= 0 { 0 } else { mem.pages(n as u64).unwrap_or(0) })])
         }
         _ => unreachable!(),
     }

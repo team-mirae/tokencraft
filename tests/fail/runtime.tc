@@ -1,4 +1,4 @@
-;; expect-got undefined undefined limit undefined undefined stdout undefined undefined limit
+;; expect-got undefined undefined limit undefined undefined stdout undefined undefined
 ;; each example here must fail: the interpreter reports undefined behaviour and runaway loops instead of guessing
 (module @t.fail
   (lang 0)
@@ -87,19 +87,10 @@
       (ret %b)
     )
   )
-  (fn @too_much (params) (rets bool) (eff !alloc)
-    (block ^entry (in)
-      (let %p (call @rt.pages 4611686018427387904))
-      (let %a (ptrtoint %p))
-      (let %none (eq i64 %a 0))
-      (ret %none)
-    )
-  )
   (example @spin (args) (expect))
   (example @write_past_end (args) (expect 25))
   (example @tail_write_dead_frame (args) (expect 8))
   (example @say_ok (args) (expect) (stdout "ok"))
   (example @past_pages (args) (expect 0))
   (example @null_pages (args) (expect 0))
-  (example @too_much (args) (expect true))
 )

@@ -388,13 +388,23 @@ impl<'a, 'b> X<'a, 'b> {
 
     fn rt_pages(&mut self) {
         let (pages, ok, go) = (self.u.rt_labels[RT_PAGES], self.u.a.label(".Lmapped"), self.u.a.label(".Lmap"));
+        let (refuse, cell, budget) = (self.u.a.label(".Lrefuse"), self.u.mem_cell, self.u.mem);
         self.u.a.bind(pages);
         self.u.a.note("rdi = n; n <= 0 gives address 0 without asking the system");
         self.alu("test", RDI, RDI);
         self.jcc(G, go);
+        self.u.a.bind(refuse);
         self.mov_ri(RAX, 0);
         self.raw(&[0xC3], "ret");
         self.u.a.bind(go);
+        self.u.a.note("the memory budget: refuse if what was handed out so far plus n would pass it");
+        self.lea(RDX, cell);
+        self.ld(RAX, RDX, 0);
+        self.alu("add", RAX, RDI);
+        self.jcc(B, refuse);
+        self.mov_ri(RCX, budget);
+        self.alu("cmp", RAX, RCX);
+        self.jcc(A, refuse);
         self.u.a.note("mmap(0, n, read and write, private and anonymous, -1, 0); address 0 if refused");
         self.mov_rr(RSI, RDI);
         self.mov_ri(RDI, 0);
@@ -407,7 +417,11 @@ impl<'a, 'b> X<'a, 'b> {
         self.alu_i("cmp", true, RAX, -4095);
         self.jcc(B, ok);
         self.mov_ri(RAX, 0);
+        self.raw(&[0xC3], "ret");
         self.u.a.bind(ok);
+        self.u.a.note("count the n bytes, which rsi still holds, against the budget");
+        self.lea(RDX, cell);
+        self.enc(&[], true, &[0x01], RSI, Rm::M(RDX, 0), &[], "add [rdx], rsi".into());
         self.raw(&[0xC3], "ret");
     }
 

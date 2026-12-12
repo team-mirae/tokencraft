@@ -343,13 +343,23 @@ impl<'a, 'b> A<'a, 'b> {
 
     fn rt_pages(&mut self) {
         let (pages, ok, go) = (self.u.rt_labels[RT_PAGES], self.u.a.label(".Lmapped"), self.u.a.label(".Lmap"));
+        let (refuse, cell, budget) = (self.u.a.label(".Lrefuse"), self.u.mem_cell, self.u.mem);
         self.u.a.bind(pages);
         self.u.a.note("x0 = n; n <= 0 gives address 0 without asking the system");
         self.cmp_i(0, 0);
         self.bcc(GT, go);
+        self.u.a.bind(refuse);
         self.mov_i(0, 0);
         self.ret();
         self.u.a.bind(go);
+        self.u.a.note("the memory budget: refuse if what was handed out so far plus n would pass it");
+        self.adr(X9, cell);
+        self.ldr_at(X10, X9, 0);
+        self.rrr(ADDS, X10, X10, 0);
+        self.bcc(HS, refuse);
+        self.mov_i(X11, budget);
+        self.cmp(X10, X11);
+        self.bcc(HI, refuse);
         self.u.a.note("mmap(0, n, read and write, private and anonymous, -1, 0); address 0 if refused");
         self.mov_rr(1, 0);
         self.mov_i(0, 0);
@@ -363,7 +373,10 @@ impl<'a, 'b> A<'a, 'b> {
         self.w(0xB13F_FC1F, "cmn x0, #4095".into());
         self.bcc(LO, ok);
         self.mov_i(0, 0);
+        self.ret();
         self.u.a.bind(ok);
+        self.u.a.note("store the new total, which x10 still holds, against the budget");
+        self.w(0xF900_0000 | (X9 as u32) << 5 | X10 as u32, "str x10, [x9]".into());
         self.ret();
     }
 
