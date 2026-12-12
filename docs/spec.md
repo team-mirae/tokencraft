@@ -524,6 +524,37 @@ SHA3-256, SHA3-512, SHAKE128 and SHAKE256 as FIPS 202 defines them, over one Kec
 - No branch and no address depends on the bytes absorbed or squeezed, only on lengths.
 - Traps: code 4 for a negative length, for `absorb` after a `squeeze`, and for a `final` after a `squeeze`.
 
+### `@std.hmac`
+
+HMAC as RFC 2104 and FIPS 198-1 define it, over the three hashes of `@std.sha2`. The hash is chosen by a number, `alg`: 256, 384 or 512. A tag is as long as the hash's digest, which `len` returns.
+
+| Function | Signature | Behaviour |
+| --- | --- | --- |
+| `@std.hmac.sha256`, `sha384`, `sha512` | `(params %key ptr %klen i64 %p ptr %n i64 %out ptr) (rets) (eff !raw !trap)` | Writes the tag of the `n` bytes at `p` under the `klen`-byte key to `out` |
+| `@std.hmac.mac` | `(params %alg i64 %key ptr %klen i64 %p ptr %n i64 %out ptr) (rets) (eff !raw !trap)` | The same, with the hash `alg` names |
+| `@std.hmac.init` | `(params %c ptr %alg i64 %key ptr %klen i64) (rets) (eff !raw !trap)` | Starts a MAC in the context at `c`, which is `@std.hmac.ctx` (336) bytes, aligned to 8 |
+| `@std.hmac.update` | `(params %c ptr %p ptr %n i64) (rets) (eff !raw !trap)` | Adds the `n` bytes at `p` to the message |
+| `@std.hmac.final` | `(params %c ptr %out ptr) (rets) (eff !raw !trap)` | Writes the tag to `out` and clears the context |
+| `@std.hmac.len` | `(params %alg i64) (rets i64) (eff !trap)` | The tag length: 32, 48 or 64 |
+| `@std.hmac.equal` | `(params %a ptr %b ptr %n i64) (rets bool) (eff !raw !trap)` | Whether the `n` bytes at `a` and at `b` are the same, reading every byte |
+
+- **A key of any length is taken,** as the RFC says: one longer than the hash's block is hashed first. The module does not judge whether a key is long enough to be secure.
+- **Check a tag with `equal`,** never with a loop that stops at the first difference: it accumulates the differences of all `n` bytes and tests once at the end.
+- No branch and no address depends on key or message bytes, only on lengths and on `alg`.
+- Traps: code 4 for a negative length or an `alg` that is not 256, 384 or 512.
+
+### `@std.hkdf`
+
+HKDF as RFC 5869 defines it, over `@std.hmac`, with the same `alg`.
+
+| Function | Signature | Behaviour |
+| --- | --- | --- |
+| `@std.hkdf.extract` | `(params %alg i64 %salt ptr %slen i64 %ikm ptr %ilen i64 %prk ptr) (rets) (eff !raw !trap)` | Writes the pseudorandom key for the keying material at `ikm` and the salt to `prk`: as many bytes as the hash gives |
+| `@std.hkdf.expand` | `(params %alg i64 %prk ptr %plen i64 %info ptr %ilen i64 %out ptr %n i64) (rets) (eff !raw !trap)` | Writes `n` bytes of output keying material to `out`, from the key at `prk` and the context at `info` |
+
+- **A salt of length 0** is the RFC's default salt of zeros. HKDF does not make randomness: a salt, if wanted, is random bytes the caller brings.
+- Traps: code 4 for a negative length, a bad `alg`, or an `n` above 255 times the hash's length.
+
 ## The full stack
 
 tokencraft owns every layer from the command line to the bytes of the executable: no LLVM, no system assembler and no system linker. There is no IDE and no language server. The one thing kept for editors is a syntax highlighting grammar in `utils/highlight/`; it is outside the toolchain, and no command reads it. Every tool is a subcommand of one `tokencraft` command-line program, and every subcommand is stateless: it reads only the files and standard input it is given, writes only standard output and the files it is told to write, keeps no cache, daemon or config between runs, and gives the same output for the same input. Agents drive it the way they drive any shell tool. The whole project is open source under the MIT License, copyright Mirae Research, at github.com/team-mirae/tokencraft. That repository's Releases page is the official place to download the toolchain: one archive per host holding the single `tokencraft` binary, built and tested by the release workflow when a version tag is pushed. The last column flags where owning a layer has a real cost.
