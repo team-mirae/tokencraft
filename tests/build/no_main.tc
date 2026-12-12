@@ -1,0 +1,9 @@
+;; expect-diag no_main
+(module @b.no_main
+  (lang 0)
+  (fn @f (params) (rets i32) (eff)
+    (block ^entry (in)
+      (ret 0)
+    )
+  )
+)

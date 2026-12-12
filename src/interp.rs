@@ -223,7 +223,7 @@ impl<'a> Machine<'a> {
                     }
                     Ok(None) => match &inst.op {
                         COp::Call(c, a) => Step::Call(*c, a.iter().map(|r| get(&top.env, *r)).collect()),
-                        COp::CallI(f, a) => match get(&top.env, *f) {
+                        COp::CallI(f, a, _) => match get(&top.env, *f) {
                             Val::Fn(c) => Step::Call(c, a.iter().map(|r| get(&top.env, *r)).collect()),
                             _ => unreachable!(),
                         },

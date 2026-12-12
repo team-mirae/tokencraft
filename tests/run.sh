@@ -42,7 +42,23 @@ for f in examples/milestone.tc tests/run/*.tc; do
 done
 [ "$("$T" run examples/milestone.tc | tail -n 1)" = "20! = 2432902008176640000" ] || { say "FAIL run examples/milestone.tc: last line"; fail=1; }
 
-# 6. the lexer is line-local: lexing the file whole or line by line is the same (S2) and the reference recognizer agrees
-python3 reference/tokencraft.py examples/*.tc tests/*.tc tests/run/*.tc > /dev/null || { say "FAIL reference recognizer"; fail=1; }
+# 6. tokencraft build: both targets build, the same input gives the same bytes, and what a
+#    backend cannot build yet is refused with the code named on the first line
+tmp=$(mktemp -d)
+for t in amd64 arm64; do
+  if "$T" build --target $t -o "$tmp/a" --asm "$tmp/a.s" examples/milestone.tc > /dev/null \
+    && "$T" build --target $t -o "$tmp/b" --asm "$tmp/b.s" examples/milestone.tc > /dev/null \
+    && cmp -s "$tmp/a" "$tmp/b" && cmp -s "$tmp/a.s" "$tmp/b.s"; then say "ok   build $t examples/milestone.tc"; else say "FAIL build $t examples/milestone.tc"; fail=1; fi
+  for f in tests/build/*.tc; do
+    want=$(sed -n '1s/^;; expect-diag //p' "$f")
+    out=$("$T" build --target $t "$f"); st=$?
+    got=$(printf '%s\n' "$out" | sed -n '1s/^(diag error \([a-z_]*\) .*/\1/p')
+    if [ $st -eq 1 ] && [ "$got" = "$want" ]; then say "ok   build $t $f ($got)"; else say "FAIL build $t $f: want $want, got status $st: $out"; fail=1; fi
+  done
+done
+rm -rf "$tmp"
+
+# 7. the lexer is line-local: lexing the file whole or line by line is the same (S2) and the reference recognizer agrees
+python3 reference/tokencraft.py examples/*.tc tests/*.tc tests/run/*.tc tests/build/*.tc > /dev/null || { say "FAIL reference recognizer"; fail=1; }
 
 exit $fail

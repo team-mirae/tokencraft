@@ -1,0 +1,10 @@
+;; expect-diag unsupported
+(module @b.extern
+  (lang 0)
+  (extern @puts (params %s ptr) (rets i32) (eff !io) "puts")
+  (fn @main (params) (rets i32) (eff)
+    (block ^entry (in)
+      (ret 0)
+    )
+  )
+)

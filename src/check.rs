@@ -151,7 +151,8 @@ pub enum COp {
     Stack(u64, u64),
     Addr(usize),
     Call(Callee, Vec<RV>),
-    CallI(RV, Vec<RV>),
+    /// The fnty is the one written on the function reference being called.
+    CallI(RV, Vec<RV>, FnTy),
     Mov(RV),
 }
 
@@ -176,20 +177,24 @@ pub struct CInst {
     pub op: COp,
     pub outs: Vec<usize>,
     pub path: String,
+    pub line: usize,
 }
 
 #[derive(Clone, Debug)]
 pub struct CBlock {
+    pub label: String,
     pub nslots: usize,
     pub insts: Vec<CInst>,
     pub term: CTerm,
     pub term_path: String,
+    pub term_line: usize,
 }
 
 #[derive(Clone, Debug)]
 pub struct CFn {
     pub name: String,
     pub fnty: FnTy,
+    pub line: usize,
     /// None for a Surface function, which the interpreter cannot run yet.
     pub blocks: Option<Vec<CBlock>>,
 }
@@ -743,7 +748,7 @@ impl<'a> FnCx<'a> {
                 for x in &f.effs {
                     self.need(x, format!("(calli through {} has !{}", show(&a[0]), x));
                 }
-                (CallI(fp, self.args(&f, &a[1..], &show(&a[0]))?), f.rets.clone())
+                (CallI(fp, self.args(&f, &a[1..], &show(&a[0]))?, f.clone()), f.rets.clone())
             }
             k => return e("unknown_op", format!("({} is not a Core operation", k)),
         })
@@ -786,7 +791,7 @@ pub fn check(m: &Module) -> Checked {
         let (name, line) = match it {
             Item::Fn(f) => {
                 p.globals.insert(f.name.clone(), Global::Fn(p.fns.len()));
-                p.fns.push(CFn { name: f.name.clone(), fnty: f.sig.fnty(), blocks: None });
+                p.fns.push(CFn { name: f.name.clone(), fnty: f.sig.fnty(), line: f.line, blocks: None });
                 (&f.name, f.line)
             }
             Item::Extern { name, sig, line } => {
@@ -1039,7 +1044,7 @@ fn check_fn(p: &Program, f: &FnItem, blocks: &[Block], fpath: &str) -> Result<Ve
                     o
                 }
             };
-            insts.push(CInst { op, outs, path: ipath });
+            insts.push(CInst { op, outs, path: ipath, line: inst.line });
         }
         let tpath = format!("{}/{}", bpath, b.insts.len());
         let d = |(c, m): (&'static str, String)| Diag::new(c, &tpath, b.term_line, m);
@@ -1109,7 +1114,14 @@ fn check_fn(p: &Program, f: &FnItem, blocks: &[Block], fpath: &str) -> Result<Ve
                 CTerm::Trap(*code, msg.clone())
             }
         };
-        out.push(CBlock { nslots: cx.env.n, insts, term, term_path: tpath });
+        out.push(CBlock {
+            label: b.label.clone(),
+            nslots: cx.env.n,
+            insts,
+            term,
+            term_path: tpath,
+            term_line: b.term_line,
+        });
     }
     for (eff, why, path, line) in all_effs {
         if !f.sig.effs.contains(&eff) {

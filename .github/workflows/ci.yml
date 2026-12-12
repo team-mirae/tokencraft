@@ -29,14 +29,31 @@ jobs:
         run: cargo build --release --locked
       - name: Tests
         run: tests/run.sh target/release/tokencraft
+      - name: Native binaries behave as the interpreter does
+        run: python3 tests/native.py target/release/tokencraft ${{ matrix.arch }}
+      - name: Build the milestone program for both targets
+        run: |
+          mkdir out
+          for t in amd64 arm64; do
+            target/release/tokencraft build --target $t -o out/milestone-$t --asm out/milestone-$t.s examples/milestone.tc
+          done
+      - name: Run it natively and compare with the interpreter
+        run: |
+          status() { "$@"; echo $? > status.txt; }
+          status target/release/tokencraft run examples/milestone.tc > want.txt
+          mv status.txt want-status.txt
+          status out/milestone-${{ matrix.arch }} > out/output-${{ matrix.arch }}.txt
+          mv status.txt out/status-${{ matrix.arch }}.txt
+          diff want.txt out/output-${{ matrix.arch }}.txt
+          diff want-status.txt out/status-${{ matrix.arch }}.txt
       - name: Interpreter output
         run: |
-          target/release/tokencraft test examples/core.tc examples/milestone.tc tests/ops.tc tests/control.tc tests/rt.tc > interpreter-${{ matrix.arch }}.txt
-          target/release/tokencraft run examples/milestone.tc >> interpreter-${{ matrix.arch }}.txt
+          target/release/tokencraft test examples/core.tc examples/milestone.tc tests/ops.tc tests/control.tc tests/rt.tc tests/abi.tc > out/interpreter.txt
+          target/release/tokencraft run examples/milestone.tc >> out/interpreter.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: interpreter-${{ matrix.arch }}
-          path: interpreter-${{ matrix.arch }}.txt
+          name: built-on-${{ matrix.arch }}
+          path: out/
 
   same-on-both:
     needs: test
@@ -44,4 +61,15 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
       - name: The interpreter gives the same output on amd64 and arm64
-        run: diff interpreter-amd64/interpreter-amd64.txt interpreter-arm64/interpreter-arm64.txt
+        run: diff built-on-amd64/interpreter.txt built-on-arm64/interpreter.txt
+      - name: Each target's binary and listing are the same bytes whichever machine built them
+        run: |
+          for t in amd64 arm64; do
+            cmp built-on-amd64/milestone-$t built-on-arm64/milestone-$t
+            cmp built-on-amd64/milestone-$t.s built-on-arm64/milestone-$t.s
+          done
+          sha256sum built-on-amd64/milestone-amd64 built-on-arm64/milestone-arm64
+      - name: Both binaries printed the same on their own machines
+        run: |
+          diff built-on-amd64/output-amd64.txt built-on-arm64/output-arm64.txt
+          diff built-on-amd64/status-amd64.txt built-on-arm64/status-arm64.txt

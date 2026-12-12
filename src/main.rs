@@ -2,11 +2,14 @@
 //! standard output (and, for `run`, the program's standard error), keeps no cache or config,
 //! and gives the same output for the same input.
 
+mod a64;
+mod build;
 mod check;
 mod diag;
 mod interp;
 mod lex;
 mod syntax;
+mod x64;
 
 use check::{literal, Callee, Global, Program, Val};
 use diag::{quote, Diag};
@@ -18,6 +21,7 @@ const USAGE: &str = "(usage
   (tokencraft check FILE...)
   (tokencraft test [--fuel N] FILE...)
   (tokencraft run [--fuel N] FILE)
+  (tokencraft build --target amd64|arm64 [-o OUT] [--asm OUT] FILE)
   (tokencraft version))";
 
 fn load(path: &str) -> Result<(File, syntax::Node), Diag> {
@@ -341,6 +345,72 @@ fn cmd_run(f: &str, fuel: u64) -> i32 {
     }
 }
 
+/// Compiles a Core module to a static Linux executable. It writes the executable only where -o
+/// says and the assembly listing only where --asm says; without either it just reports.
+fn cmd_build(f: &str, target: build::Target, out: Option<&str>, asm: Option<&str>) -> i32 {
+    let m = match load(f) {
+        Err(d) => {
+            println!("{}", d.render(f));
+            return 1;
+        }
+        Ok((File::Patch, _)) => {
+            println!(
+                "(diag error not_a_module (at @) (file {}) (line 1) (msg \"a patch has nothing to build\"))",
+                quote(f.as_bytes())
+            );
+            return 1;
+        }
+        Ok((File::Module(m), _)) => m,
+    };
+    let c = check::check(&m);
+    if !c.diags.is_empty() {
+        for d in &c.diags {
+            println!("{}", d.render(f));
+        }
+        return 1;
+    }
+    let b = match build::build(&c.program, &m.name, target) {
+        Ok(b) => b,
+        Err(e) => {
+            println!("{}", Diag::new(e.code, e.path, e.line, e.msg).render(f));
+            return 1;
+        }
+    };
+    let mut wrote = String::new();
+    for (path, bytes, kw) in [(out, &b.elf[..], "out"), (asm, b.listing.as_bytes(), "asm")] {
+        if let Some(path) = path {
+            if let Err(e) = write_file(path, bytes, kw == "out") {
+                println!("{}", Diag::new("io", "", 0, format!("cannot write {}: {}", path, e)).render(f));
+                return 1;
+            }
+            wrote.push_str(&format!(" ({} {})", kw, quote(path.as_bytes())));
+        }
+    }
+    println!(
+        "(ok (file {}) (target {}) (bytes {}) (code {}) (data {}) (entry {}){})",
+        quote(f.as_bytes()),
+        target.name(),
+        b.elf.len(),
+        b.code_bytes,
+        b.data_bytes,
+        b.entry,
+        wrote
+    );
+    0
+}
+
+fn write_file(path: &str, bytes: &[u8], executable: bool) -> std::io::Result<()> {
+    std::fs::write(path, bytes)?;
+    #[cfg(unix)]
+    if executable {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
+    }
+    #[cfg(not(unix))]
+    let _ = executable;
+    Ok(())
+}
+
 /// Splits `[--fuel N] FILE...`; None if the fuel is not a number.
 fn fuel_and_files(args: &[String]) -> Option<(u64, Vec<String>)> {
     let mut fuel: u64 = 100_000_000;
@@ -371,6 +441,28 @@ fn main() {
                 2
             }
         },
+        Some("build") => {
+            let (mut target, mut out, mut asm, mut files, mut bad) = (None, None, None, vec![], false);
+            let mut it = args[1..].iter();
+            while let Some(a) = it.next() {
+                match a.as_str() {
+                    "--target" => match it.next().and_then(|t| build::Target::parse(t)) {
+                        Some(t) => target = Some(t),
+                        None => bad = true,
+                    },
+                    "-o" => out = it.next(),
+                    "--asm" => asm = it.next(),
+                    _ => files.push(a),
+                }
+            }
+            match (target, files.as_slice()) {
+                (Some(t), [f]) if !bad => cmd_build(f, t, out.map(|s| s.as_str()), asm.map(|s| s.as_str())),
+                _ => {
+                    println!("{}", USAGE);
+                    2
+                }
+            }
+        }
         Some("run") => match fuel_and_files(&args[1..]) {
             Some((fuel, files)) if files.len() == 1 => cmd_run(&files[0], fuel),
             _ => {
