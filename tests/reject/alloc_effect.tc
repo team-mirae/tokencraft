@@ -1,0 +1,10 @@
+;; expect-diag effect_missing
+(module @r.alloc_effect
+  (lang 0)
+  (fn @f (params) (rets ptr) (eff)
+    (block ^entry (in)
+      (let %p (call @rt.pages 4096))
+      (ret %p)
+    )
+  )
+)

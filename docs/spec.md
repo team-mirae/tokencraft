@@ -66,7 +66,7 @@ The lowest level is the instruction set itself, but raw assembly is the wrong fl
 ### The abstract machine
 
 - **Values:** `i8`, `i16`, `i32`, `i64` are sign-less bit vectors; signedness lives in the operation (`div_s`, `lt_u`). `f32` and `f64` are IEEE 754 binary32 and binary64. `bool` is its own type. `ptr` is a 64-bit address.
-- **Memory:** one flat, byte-addressed, little-endian space of 2^64 bytes. Plain loads and stores may be unaligned (both targets allow it for normal memory in user mode). Three kinds of region exist: frame slots from `stack` (freed on return), globals from `data` items, and heap memory from the runtime allocator (`!alloc`).
+- **Memory:** one flat, byte-addressed, little-endian space of 2^64 bytes. Plain loads and stores may be unaligned (both targets allow it for normal memory in user mode). Three kinds of region exist: frame slots from `stack` (freed on return), globals from `data` items, and heap memory from the runtime's `@rt.pages` (`!alloc`).
 - **Frames:** a call pushes a frame holding the current block and an environment that maps `%` names to values.
 - **Block closure:** on every branch the environment is replaced by the target block's parameters. Apart from memory, the only state that crosses a block boundary is the argument list written on the branch.
 - **Termination of a step:** each instruction either produces values, changes memory, transfers control, or traps. A trap stops the process with a code, a message and the path of the trapping instruction.
@@ -247,13 +247,16 @@ A function with `(eff)` is pure: deterministic, cannot trap, and touches no memo
 
 ### The runtime
 
-Names under `@rt.` belong to the runtime. They are built in, so every module can call them without a `use` or an `extern`, and a module that defines a name under `@rt.` is rejected with the diagnostic `reserved_name`. A runtime function is an ordinary callee: `call`, `tail`, `fnref` and `calli` all take it, and its effects are checked like any other function's. v0 has one:
+Names under `@rt.` belong to the runtime. They are built in, so every module can call them without a `use` or an `extern`, and a module that defines a name under `@rt.` is rejected with the diagnostic `reserved_name`. A runtime function is an ordinary callee: `call`, `tail`, `fnref` and `calli` all take it, and its effects are checked like any other function's. v0 has two:
 
 | Function | Signature | Behaviour |
 | --- | --- | --- |
 | `@rt.write` | `(params %fd i32 %p ptr %n i64) (rets i64) (eff !io !raw)` | Writes the `n` bytes at `p` to file descriptor `fd` and returns `n` |
+| `@rt.pages` | `(params %n i64) (rets ptr) (eff !alloc)` | Returns the address of `n` fresh zero-filled bytes, or address 0 |
 
 `@rt.write` checks its arguments in this order, on every target and in the interpreter alike: an `fd` other than 1 (standard output) or 2 (standard error) returns -9; `n < 0` returns -22; `n = 0` returns 0 without reading memory; otherwise all `n` bytes are written and `n` is returned. The bytes must lie inside one live region, like any `!raw` access. On the targets it is the `write` system call, repeated until every byte is out; if the system refuses, the negated error number is returned.
+
+`@rt.pages` is where heap memory comes from: every allocator is written in tokencraft on top of it. The memory is zero-filled, aligned to at least 4096 bytes, and lives until the process ends; nothing gives it back in v0. `n <= 0` returns address 0 without asking the system, and so does a size the system refuses, so a caller must test the result before using it. On the targets it is an anonymous private `mmap`, which rounds `n` up to whole pages; a program may use only the `n` bytes it asked for. A build includes a runtime function only if the program can reach it.
 
 ### Modules
 
@@ -305,6 +308,7 @@ The reference interpreter (`tokencraft test`) had to decide a few points this dr
 - **Memory outside `!raw` guarantees:** a load or store outside every live region (a data item, a live frame slot) is undefined behaviour on the targets; the interpreter stops and reports it as `undefined` with the path, instead of guessing a value.
 - **Fuel:** termination is not tracked, so `tokencraft test` and `tokencraft run` stop after a step budget (`--fuel N`, 100 million by default) and report `limit`. A call to a runtime function is one step.
 - **Captured output:** the interpreter keeps what a program writes in memory, and reports `limit` once standard output and standard error together pass 64 MiB.
+- **Heap in the interpreter:** each `@rt.pages` call is a live region of exactly `n` bytes, so a read or write past them is reported as `undefined` even where a real page would have slack. The interpreter does not guess how much memory a machine has: once all `@rt.pages` memory together would pass 1 GiB it reports `limit` instead of returning address 0.
 - **`tail` to a runtime function** frees the frame and then acts like a return of the function's results, so a buffer in the caller's own frame is already dead when `@rt.write` reads it.
 - **`tokencraft run`:** runs `@main` and is the oracle the backends are compared against. It writes what the program wrote to standard output and standard error, and exits with the low 8 bits of `@main`'s result. A trap adds the one trap line on standard error and exits with status 70. Failures only the interpreter can see (`undefined`, `limit`, `unsupported`) add one line of the same shape and exit with status 3; a file that does not check prints its diagnostics on standard error and exits with status 1.
 

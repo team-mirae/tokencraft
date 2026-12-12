@@ -200,6 +200,7 @@ pub struct CFn {
     /// The functions, externs and data items it names, for finding what a program can reach.
     pub calls: Vec<usize>,
     pub exts: Vec<usize>,
+    pub rts: Vec<usize>,
     pub datas: Vec<usize>,
     /// None for a Surface function, which the interpreter cannot run yet.
     pub blocks: Option<Vec<CBlock>>,
@@ -225,6 +226,7 @@ pub enum Global {
 /// Names under this prefix belong to the runtime; a module cannot define one.
 pub const RT_PREFIX: &str = "rt.";
 pub const RT_WRITE: usize = 0;
+pub const RT_PAGES: usize = 1;
 
 /// One module of a program: its own names, and the modules it may name items of.
 pub struct ModInfo {
@@ -246,14 +248,13 @@ pub struct Program {
 impl Program {
     /// The built-in runtime functions, in the order `Callee::Rt` indexes them.
     pub fn runtime() -> Vec<(String, FnTy)> {
-        vec![(
-            "rt.write".to_string(),
-            FnTy {
-                params: vec![Ty::I32, Ty::Ptr, Ty::I64],
-                rets: vec![Ty::I64],
-                effs: vec!["io".to_string(), "raw".to_string()],
-            },
-        )]
+        let f = |name: &str, params: Vec<Ty>, rets: Vec<Ty>, effs: &[&str]| {
+            (name.to_string(), FnTy { params, rets, effs: effs.iter().map(|e| e.to_string()).collect() })
+        };
+        vec![
+            f("rt.write", vec![Ty::I32, Ty::Ptr, Ty::I64], vec![Ty::I64], &["io", "raw"]),
+            f("rt.pages", vec![Ty::I64], vec![Ty::Ptr], &["alloc"]),
+        ]
     }
     pub fn callee_fnty(&self, c: Callee) -> &FnTy {
         match c {
@@ -400,6 +401,7 @@ struct FnCx<'a> {
     effs: Vec<(String, String)>,
     calls: Vec<usize>,
     exts: Vec<usize>,
+    rts: Vec<usize>,
     datas: Vec<usize>,
 }
 
@@ -483,7 +485,10 @@ impl<'a> FnCx<'a> {
                     self.exts.push(*i);
                     Ok(Callee::Ext(*i))
                 }
-                Global::Rt(i) => Ok(Callee::Rt(*i)),
+                Global::Rt(i) => {
+                    self.rts.push(*i);
+                    Ok(Callee::Rt(*i))
+                }
                 _ => e("bad_operand", format!("@{} is not a fn or extern", g)),
             },
             _ => e("bad_operand", format!("expected a @function, got {}", show(o))),
@@ -897,6 +902,7 @@ fn names(p: &mut Program, mi: usize, m: &Module, diags: &mut Vec<Diag>) {
                     line: f.line,
                     calls: vec![],
                     exts: vec![],
+                    rts: vec![],
                     datas: vec![],
                     blocks: None,
                 });
@@ -1062,16 +1068,16 @@ fn functions(
             Code::Blocks(b) => b,
         };
         match check_fn(p, mi, f, blocks, &fpath) {
-            Ok((cb, calls, exts, datas)) => {
+            Ok((cb, calls, exts, rts, datas)) => {
                 let cf = &mut p.fns[idx];
-                (cf.blocks, cf.calls, cf.exts, cf.datas) = (Some(cb), calls, exts, datas);
+                (cf.blocks, cf.calls, cf.exts, cf.rts, cf.datas) = (Some(cb), calls, exts, rts, datas);
             }
             Err(d) => diags.push(d),
         }
     }
 }
 
-type Refs = (Vec<CBlock>, Vec<usize>, Vec<usize>, Vec<usize>);
+type Refs = (Vec<CBlock>, Vec<usize>, Vec<usize>, Vec<usize>, Vec<usize>);
 
 fn check_fn(p: &Program, m: usize, f: &FnItem, blocks: &[Block], fpath: &str) -> Result<Refs, Diag> {
     for a in &f.attrs {
@@ -1115,11 +1121,11 @@ fn check_fn(p: &Program, m: usize, f: &FnItem, blocks: &[Block], fpath: &str) ->
     }
     let mut all_effs: Vec<(String, String, String, usize)> = Vec::new();
     let mut out = Vec::new();
-    let (mut calls, mut exts, mut datas) = (vec![], vec![], vec![]);
+    let (mut calls, mut exts, mut rts, mut datas) = (vec![], vec![], vec![], vec![]);
     for b in blocks {
         let bpath = format!("{}/^{}", fpath, b.label);
         let env = Env { names: HashMap::new(), n: 0 };
-        let mut cx = FnCx { p, m, env, effs: vec![], calls: vec![], exts: vec![], datas: vec![] };
+        let mut cx = FnCx { p, m, env, effs: vec![], calls: vec![], exts: vec![], rts: vec![], datas: vec![] };
         for (name, t) in &b.ins {
             if !t.is_core() {
                 return Err(Diag::new(
@@ -1249,6 +1255,7 @@ fn check_fn(p: &Program, m: usize, f: &FnItem, blocks: &[Block], fpath: &str) ->
         });
         calls.append(&mut cx.calls);
         exts.append(&mut cx.exts);
+        rts.append(&mut cx.rts);
         datas.append(&mut cx.datas);
     }
     for (eff, why, path, line) in all_effs {
@@ -1261,5 +1268,5 @@ fn check_fn(p: &Program, m: usize, f: &FnItem, blocks: &[Block], fpath: &str) ->
             ));
         }
     }
-    Ok((out, calls, exts, datas))
+    Ok((out, calls, exts, rts, datas))
 }

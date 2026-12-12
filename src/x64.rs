@@ -81,7 +81,13 @@ pub fn emit(u: &mut Unit) -> Result<(), BuildErr> {
             x.func(i)?;
         }
     }
-    x.runtime();
+    if x.u.rt_reach[RT_WRITE] {
+        x.rt_write();
+    }
+    if x.u.rt_reach[RT_PAGES] {
+        x.rt_pages();
+    }
+    x.rt_trap();
     Ok(())
 }
 
@@ -338,11 +344,11 @@ impl<'a, 'b> X<'a, 'b> {
         self.raw(&[0x0F, 0x05], "syscall");
     }
 
-    fn runtime(&mut self) {
+    fn rt_write(&mut self) {
         let a = &mut self.u.a;
         let (ok, nn, go, again, done) =
             (a.label(".Lfd_ok"), a.label(".Lnot_negative"), a.label(".Lgo"), a.label(".Lagain"), a.label(".Ldone"));
-        let (write, trap) = (self.u.rt_labels[RT_WRITE], self.u.trap);
+        let write = self.u.rt_labels[RT_WRITE];
         self.u.a.bind(write);
         self.u.a.note("edi = fd, rsi = p, rdx = n; the checks run in order: fd, n < 0, n = 0");
         self.alu_i("cmp", false, RDI, 1);
@@ -376,7 +382,35 @@ impl<'a, 'b> X<'a, 'b> {
         self.mov_rr(RAX, R8);
         self.u.a.bind(done);
         self.raw(&[0xC3], "ret");
+    }
 
+    fn rt_pages(&mut self) {
+        let (pages, ok, go) = (self.u.rt_labels[RT_PAGES], self.u.a.label(".Lmapped"), self.u.a.label(".Lmap"));
+        self.u.a.bind(pages);
+        self.u.a.note("rdi = n; n <= 0 gives address 0 without asking the system");
+        self.alu("test", RDI, RDI);
+        self.jcc(G, go);
+        self.mov_ri(RAX, 0);
+        self.raw(&[0xC3], "ret");
+        self.u.a.bind(go);
+        self.u.a.note("mmap(0, n, read and write, private and anonymous, -1, 0); address 0 if refused");
+        self.mov_rr(RSI, RDI);
+        self.mov_ri(RDI, 0);
+        self.mov_ri(RDX, 3);
+        self.mov_ri(10, 0x22);
+        self.mov_ri(R8, -1i64 as u64);
+        self.mov_ri(R9, 0);
+        self.mov_ri(RAX, 9);
+        self.raw(&[0x0F, 0x05], "syscall");
+        self.alu_i("cmp", true, RAX, -4095);
+        self.jcc(B, ok);
+        self.mov_ri(RAX, 0);
+        self.u.a.bind(ok);
+        self.raw(&[0xC3], "ret");
+    }
+
+    fn rt_trap(&mut self) {
+        let trap = self.u.trap;
         self.u.a.bind(trap);
         self.u.a.note("rsi = the trap line, rdx = its length: write it to standard error, exit with status 70");
         self.mov_ri(RDI, 2);

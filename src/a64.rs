@@ -72,7 +72,13 @@ pub fn emit(u: &mut Unit) -> Result<(), BuildErr> {
             a.func(i)?;
         }
     }
-    a.runtime();
+    if a.u.rt_reach[RT_WRITE] {
+        a.rt_write();
+    }
+    if a.u.rt_reach[RT_PAGES] {
+        a.rt_pages();
+    }
+    a.rt_trap();
     Ok(())
 }
 
@@ -293,11 +299,11 @@ impl<'a, 'b> A<'a, 'b> {
         self.svc();
     }
 
-    fn runtime(&mut self) {
+    fn rt_write(&mut self) {
         let a = &mut self.u.a;
         let (ok, nn, go, again, done) =
             (a.label(".Lfd_ok"), a.label(".Lnot_negative"), a.label(".Lgo"), a.label(".Lagain"), a.label(".Ldone"));
-        let (write, trap) = (self.u.rt_labels[RT_WRITE], self.u.trap);
+        let write = self.u.rt_labels[RT_WRITE];
         self.u.a.bind(write);
         self.u.a.note("w0 = fd, x1 = p, x2 = n; the checks run in order: fd, n < 0, n = 0");
         self.w(0x7100_041F, "cmp w0, #1".into());
@@ -333,7 +339,36 @@ impl<'a, 'b> A<'a, 'b> {
         self.mov_rr(0, X10);
         self.u.a.bind(done);
         self.ret();
+    }
 
+    fn rt_pages(&mut self) {
+        let (pages, ok, go) = (self.u.rt_labels[RT_PAGES], self.u.a.label(".Lmapped"), self.u.a.label(".Lmap"));
+        self.u.a.bind(pages);
+        self.u.a.note("x0 = n; n <= 0 gives address 0 without asking the system");
+        self.cmp_i(0, 0);
+        self.bcc(GT, go);
+        self.mov_i(0, 0);
+        self.ret();
+        self.u.a.bind(go);
+        self.u.a.note("mmap(0, n, read and write, private and anonymous, -1, 0); address 0 if refused");
+        self.mov_rr(1, 0);
+        self.mov_i(0, 0);
+        self.mov_i(2, 3);
+        self.mov_i(3, 0x22);
+        self.mov_i(4, -1i64 as u64);
+        self.mov_i(5, 0);
+        self.mov_i(8, 222);
+        self.svc();
+        // an error is a value from -4095 to -1: adding 4095 carries out exactly then
+        self.w(0xB13F_FC1F, "cmn x0, #4095".into());
+        self.bcc(LO, ok);
+        self.mov_i(0, 0);
+        self.u.a.bind(ok);
+        self.ret();
+    }
+
+    fn rt_trap(&mut self) {
+        let trap = self.u.trap;
         self.u.a.bind(trap);
         self.u.a.note("x1 = the trap line, x2 = its length: write it to standard error, exit with status 70");
         self.mov_i(0, 2);

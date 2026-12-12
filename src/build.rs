@@ -154,8 +154,9 @@ impl Asm {
 /// What a code generator works on: the program, the code so far and the labels of everything named.
 pub struct Unit<'a> {
     pub p: &'a Program,
-    /// Which functions @main can reach; only these are built.
+    /// Which functions and which runtime functions @main can reach; only these are built.
     pub reach: Vec<bool>,
+    pub rt_reach: Vec<bool>,
     pub a: Asm,
     pub start: usize,
     pub entry: usize,
@@ -257,6 +258,7 @@ pub fn build(p: &Program, root: usize, target: Target) -> Result<Built, BuildErr
     let mpath = format!("@{}", module);
     let entry = entry(p, root).map_err(|msg| BuildErr { code: "no_main", path: mpath.clone(), line: 1, msg })?;
     let (mut reach, mut data_reach, mut todo) = (vec![false; p.fns.len()], vec![false; p.data.len()], vec![entry]);
+    let mut rt_reach = vec![false; p.rt.len()];
     while let Some(i) = todo.pop() {
         if std::mem::replace(&mut reach[i], true) {
             continue;
@@ -277,6 +279,9 @@ pub fn build(p: &Program, root: usize, target: Target) -> Result<Built, BuildErr
         for d in &f.datas {
             data_reach[*d] = true;
         }
+        for r in &f.rts {
+            rt_reach[*r] = true;
+        }
     }
 
     let mut a = Asm { code: vec![], names: vec![], addrs: vec![], fixups: vec![], lines: vec![] };
@@ -285,7 +290,7 @@ pub fn build(p: &Program, root: usize, target: Target) -> Result<Built, BuildErr
     let rt_labels = p.rt.iter().map(|(n, _)| a.label(n.clone())).collect();
     let data_labels: Vec<usize> = p.data.iter().map(|d| a.label(d.name.clone())).collect();
     let trap = a.label("tokencraft_rt_trap");
-    let mut u = Unit { p, reach, a, start, entry, fn_labels, rt_labels, data_labels, trap, strings: vec![] };
+    let mut u = Unit { p, reach, rt_reach, a, start, entry, fn_labels, rt_labels, data_labels, trap, strings: vec![] };
     match target {
         Target::Amd64 => crate::x64::emit(&mut u)?,
         Target::Arm64 => crate::a64::emit(&mut u)?,
