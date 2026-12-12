@@ -138,6 +138,7 @@ class P:
         s.head("args")
         while s.peek()[0] != "CLOSE": s.expr()
         s.close()
+        if s.at_head("stdin"): s.head("stdin"); s.take("STRING"); s.close()
         if s.at_head("expect_trap"): s.head("expect_trap"); s.take("INT")
         else:
             s.head("expect")

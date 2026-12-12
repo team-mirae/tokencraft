@@ -78,6 +78,9 @@ pub fn emit(u: &mut Unit) -> Result<(), BuildErr> {
     if a.u.rt_reach[RT_PAGES] {
         a.rt_pages();
     }
+    if a.u.rt_reach[RT_READ] {
+        a.rt_read();
+    }
     a.rt_trap();
     Ok(())
 }
@@ -338,6 +341,45 @@ impl<'a, 'b> A<'a, 'b> {
         self.bcc(NE, again);
         self.mov_rr(0, X10);
         self.u.a.bind(done);
+        self.ret();
+    }
+
+    fn rt_read(&mut self) {
+        let a = &mut self.u.a;
+        let (ok, nn, go, again, done) =
+            (a.label(".Lfd_ok"), a.label(".Lnot_negative"), a.label(".Lgo"), a.label(".Lagain"), a.label(".Ldone"));
+        let read = self.u.rt_labels[RT_READ];
+        self.u.a.bind(read);
+        self.u.a.note("w0 = fd, x1 = p, x2 = n; the checks run in order: fd, n < 0, n = 0");
+        self.w(0x7100_001F, "cmp w0, #0".into());
+        self.bcc(EQ, ok);
+        self.mov_i(0, -9i64 as u64);
+        self.ret();
+        self.u.a.bind(ok);
+        self.cmp_i(2, 0);
+        self.bcc(GE, nn);
+        self.mov_i(0, -22i64 as u64);
+        self.ret();
+        self.u.a.bind(nn);
+        self.bcc(NE, go);
+        self.mov_i(0, 0);
+        self.ret();
+        self.u.a.bind(go);
+        self.mov_rr(X10, 2);
+        self.mov_rr(X11, 2);
+        self.u.a.bind(again);
+        self.u.a.note("read(0, p, rest) until n bytes are in or the input ends");
+        self.mov_i(0, 0);
+        self.mov_rr(2, X11);
+        self.mov_i(8, 63);
+        self.svc();
+        self.cmp_i(0, 0);
+        self.bcc(LE, done);
+        self.rrr(ADD, 1, 1, 0);
+        self.rrr(SUBS, X11, X11, 0);
+        self.bcc(NE, again);
+        self.u.a.bind(done);
+        self.rrr(SUB, 0, X10, X11);
         self.ret();
     }
 

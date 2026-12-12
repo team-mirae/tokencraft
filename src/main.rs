@@ -275,8 +275,8 @@ fn cmd_test(files: &[String], fuel: u64, mem: u64, report: bool) -> i32 {
         let (mut pass, mut fail, mut skip) = (0, 0, 0);
         let mut k = 0;
         for it in &m.items {
-            let (target, args, expect, stdout) = match it {
-                Item::Example { target, args, expect, stdout } => (target, args, expect, stdout),
+            let (target, args, stdin, expect, stdout) = match it {
+                Item::Example { target, args, stdin, expect, stdout } => (target, args, stdin, expect, stdout),
                 _ => continue,
             };
             let path = format!("@{}/example/{}", m.name, k);
@@ -330,6 +330,8 @@ fn cmd_test(files: &[String], fuel: u64, mem: u64, report: bool) -> i32 {
                 _ => unreachable!(),
             };
             let mut mach = Machine::new(p, fuel, mem);
+            // an example reads what its (stdin clause gives, or nothing: never the terminal
+            mach.input = Some(stdin.clone());
             if report {
                 mach.watch_memory();
             }

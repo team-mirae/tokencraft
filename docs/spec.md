@@ -147,7 +147,7 @@ extern  = "(extern" global sig string ")" ;          (* string = linker symbol *
 data    = "(data" global int { datum } ")" ;          (* int = alignment *)
 datum   = "(bytes" string ")" | "(zero" int ")" | "(word" type value ")" ;
 const   = "(const" global type value ")" ;
-example = "(example" global "(args" { expr } ")"
+example = "(example" global "(args" { expr } ")" [ "(stdin" string ")" ]
           ( "(expect" { expr } ")" | "(expect_trap" int ")" ) [ "(stdout" string ")" ] ")" ;
 
 (* Core *)
@@ -247,14 +247,17 @@ A function with `(eff)` is pure: deterministic, cannot trap, and touches no memo
 
 ### The runtime
 
-Names under `@rt.` belong to the runtime. They are built in, so every module can call them without a `use` or an `extern`, and a module that defines a name under `@rt.` is rejected with the diagnostic `reserved_name`. A runtime function is an ordinary callee: `call`, `tail`, `fnref` and `calli` all take it, and its effects are checked like any other function's. v0 has two:
+Names under `@rt.` belong to the runtime. They are built in, so every module can call them without a `use` or an `extern`, and a module that defines a name under `@rt.` is rejected with the diagnostic `reserved_name`. A runtime function is an ordinary callee: `call`, `tail`, `fnref` and `calli` all take it, and its effects are checked like any other function's. v0 has three:
 
 | Function | Signature | Behaviour |
 | --- | --- | --- |
 | `@rt.write` | `(params %fd i32 %p ptr %n i64) (rets i64) (eff !io !raw)` | Writes the `n` bytes at `p` to file descriptor `fd` and returns `n` |
 | `@rt.pages` | `(params %n i64) (rets ptr) (eff !alloc)` | Returns the address of `n` fresh zero-filled bytes, or address 0 |
+| `@rt.read` | `(params %fd i32 %p ptr %n i64) (rets i64) (eff !io !raw)` | Reads up to `n` bytes of standard input into the memory at `p` and returns how many |
 
 `@rt.write` checks its arguments in this order, on every target and in the interpreter alike: an `fd` other than 1 (standard output) or 2 (standard error) returns -9; `n < 0` returns -22; `n = 0` returns 0 without reading memory; otherwise all `n` bytes are written and `n` is returned. The bytes must lie inside one live region, like any `!raw` access. On the targets it is the `write` system call, repeated until every byte is out; if the system refuses, the negated error number is returned.
+
+`@rt.read` is how a program takes input. Its checks run in the order of `@rt.write`'s: an `fd` other than 0 (standard input) returns -9; `n < 0` returns -22; `n = 0` returns 0; otherwise the `n` bytes at `p` must lie inside one live region, whatever the input holds. It returns `n` unless the input ends first: fewer than `n`, and 0 from then on, mean the end of the input and nothing else, so a program reads to the end by reading until it gets 0. On the targets it is the `read` system call, repeated until `n` bytes are in or the input ends.
 
 `@rt.pages` is where heap memory comes from: every allocator is written in tokencraft on top of it. The memory is zero-filled, aligned to at least 4096 bytes, and lives until the process ends; nothing gives it back in v0. `n <= 0` returns address 0 without asking the system, and so does a size the system refuses, so a caller must test the result before using it.
 
@@ -293,6 +296,7 @@ There are three tiers, and no exceptions or unwinding:
 
 - `(pre e)` and `(post e)` take pure boolean Surface expressions. `(out N)` names the Nth return value and `implies` is available. Contracts are checked in every build by default and trap with code 4.
 - `(example @f (args ...) (expect ...))` items are run by `tokencraft test`. They double as documentation an agent can trust, because they are executed.
+- An example may give `(stdin "...")` after `args`: the bytes its call reads through `@rt.read`. Without the clause the input is empty; an example never reads the terminal.
 - An example may end with `(stdout "...")`, after `expect` or `expect_trap`. The bytes the call wrote to file descriptor 1 must then equal the string exactly; without the clause, output is not compared.
 
 ### Details the interpreter fixes

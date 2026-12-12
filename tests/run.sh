@@ -8,6 +8,8 @@ say() { printf '%s\n' "$*"; }
 with() { sed -n 's/^;; with //p' "$1"; }
 # and a memory budget on a line `;; mem N`
 mem() { sed -n 's/^;; mem \(.*\)/--mem \1/p' "$1"; }
+# and the line its @main reads from standard input on a line `;; stdin TEXT`; without one, nothing
+input() { sed -n 's/^;; stdin //p' "$1"; }
 
 # 1. files whose examples must all pass
 for f in examples/core.tc examples/milestone.tc examples/collections.tc tests/*.tc tests/link/*.tc tests/report/hanging.tc; do
@@ -36,8 +38,8 @@ done
 # 5. tokencraft run: the exit status, standard output and standard error named on the first lines
 for f in examples/milestone.tc examples/collections.tc tests/run/*.tc tests/link/app.tc; do
   want=$(sed -n 's/^;; expect-exit //p' "$f"); want=${want:-0}
-  out=$("$T" run $(mem "$f") "$f" $(with "$f") 2> /dev/null); st=$?
-  err=$("$T" run $(mem "$f") "$f" $(with "$f") 2>&1 > /dev/null)
+  out=$(input "$f" | "$T" run $(mem "$f") "$f" $(with "$f") 2> /dev/null); st=$?
+  err=$(input "$f" | "$T" run $(mem "$f") "$f" $(with "$f") 2>&1 > /dev/null)
   ok=1
   [ "$st" = "$want" ] || ok=0
   if grep -q '^;; expect-stderr ' "$f"; then [ "$err" = "$(sed -n 's/^;; expect-stderr //p' "$f")" ] || ok=0; else [ -z "$err" ] || ok=0; fi
@@ -50,7 +52,7 @@ done
 #    the memory, compared with the report kept beside each file
 for f in tests/report/*.tc; do
   want=$(cat "${f%.tc}.expect")
-  if grep -q '(fn @main ' "$f"; then got=$("$T" run $(mem "$f") --mem-report "$f" 2>&1 > /dev/null); else got=$("$T" test --mem-report "$f"); fi
+  if grep -q '(fn @main ' "$f"; then got=$("$T" run $(mem "$f") --mem-report "$f" 2>&1 > /dev/null < /dev/null); else got=$("$T" test --mem-report "$f"); fi
   if [ "$got" = "$want" ]; then say "ok   report $f"; else say "FAIL report $f"; say "$got"; fail=1; fi
 done
 

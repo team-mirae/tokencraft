@@ -1,4 +1,4 @@
-;; expect-got undefined undefined limit undefined undefined stdout undefined undefined
+;; expect-got undefined undefined limit undefined undefined stdout undefined undefined undefined
 ;; each example here must fail: the interpreter reports undefined behaviour and runaway loops instead of guessing
 (module @t.fail
   (lang 0)
@@ -87,10 +87,19 @@
       (ret %b)
     )
   )
+  (fn @read_past_slot (params) (rets i64) (eff !io !raw)
+    ;; the whole of what a read may fill must be live, whatever the input holds
+    (block ^entry (in)
+      (let %p (stack 4 1))
+      (let %r (call @rt.read 0 %p 8))
+      (ret %r)
+    )
+  )
   (example @spin (args) (expect))
   (example @write_past_end (args) (expect 25))
   (example @tail_write_dead_frame (args) (expect 8))
   (example @say_ok (args) (expect) (stdout "ok"))
   (example @past_pages (args) (expect 0))
   (example @null_pages (args) (expect 0))
+  (example @read_past_slot (args) (stdin "ab") (expect 2))
 )

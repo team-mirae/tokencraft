@@ -285,6 +285,10 @@ pub struct Machine<'a> {
     /// What the program wrote to file descriptor 1 and 2 through @rt.write.
     pub out: Vec<u8>,
     pub err: Vec<u8>,
+    /// What @rt.read reads: the bytes of standard input and how many are read already. None
+    /// until the first read, when the whole of the process's standard input is taken.
+    pub input: Option<Vec<u8>>,
+    input_at: usize,
     /// When a run did not return: the calls that led to the instruction it stopped at, nearest
     /// first, each the path of a call instruction, with "..." last if there were more.
     pub trace: Vec<String>,
@@ -306,7 +310,8 @@ enum Step {
 impl<'a> Machine<'a> {
     pub fn new(p: &'a Program, fuel: u64, budget: u64) -> Machine<'a> {
         let mem = Mem::new(p, budget);
-        Machine { p, mem, fuel, out: vec![], err: vec![], trace: vec![], watch: None, report: vec![] }
+        let (out, err, trace, report) = (vec![], vec![], vec![], vec![]);
+        Machine { p, mem, fuel, out, err, input: None, input_at: 0, trace, watch: None, report }
     }
 
     /// Records every allocation from here on, for a memory report.
@@ -513,7 +518,17 @@ impl<'a> Machine<'a> {
                 }
                 Step::Call(Callee::Rt(i), args) => {
                     // a runtime function runs inline: no frame, and its results land like any call's
-                    match rt_call(&mut self.mem, &mut self.out, &mut self.err, i, &args) {
+                    match rt_call(
+                        &mut self.mem,
+                        Io {
+                            out: &mut self.out,
+                            err: &mut self.err,
+                            input: &mut self.input,
+                            input_at: &mut self.input_at,
+                        },
+                        i,
+                        &args,
+                    ) {
                         Ok(vals) => {
                             // memory a program takes itself, not through the library's allocator
                             if let (RT_PAGES, Some(w), Val::P(a)) = (i, self.watch.as_mut(), vals[0]) {
@@ -553,7 +568,17 @@ impl<'a> Machine<'a> {
                     }
                     if let Callee::Rt(i) = c {
                         // the frame is gone first, as for any tail call; then it acts like a return
-                        match rt_call(&mut self.mem, &mut self.out, &mut self.err, i, &args) {
+                        match rt_call(
+                            &mut self.mem,
+                            Io {
+                                out: &mut self.out,
+                                err: &mut self.err,
+                                input: &mut self.input,
+                                input_at: &mut self.input_at,
+                            },
+                            i,
+                            &args,
+                        ) {
                             Ok(vals) => {
                                 if let Some(vals) = give(frames, prog, vals) {
                                     return Outcome::Ok(vals);
@@ -610,7 +635,16 @@ fn give(frames: &mut [Frame], p: &Program, vals: Vec<Val>) -> Option<Vec<Val>> {
 }
 
 /// A built-in runtime function. The checks of @rt.write run in this order: fd, n < 0, n = 0, memory.
-fn rt_call(mem: &mut Mem, out: &mut Vec<u8>, err: &mut Vec<u8>, i: usize, args: &[Val]) -> Result<Vec<Val>, Outcome> {
+/// The streams of a run: what it has written, and what it reads.
+struct Io<'a> {
+    out: &'a mut Vec<u8>,
+    err: &'a mut Vec<u8>,
+    input: &'a mut Option<Vec<u8>>,
+    input_at: &'a mut usize,
+}
+
+fn rt_call(mem: &mut Mem, io: Io, i: usize, args: &[Val]) -> Result<Vec<Val>, Outcome> {
+    let Io { out, err, input, input_at } = io;
     match i {
         RT_WRITE => {
             let (fd, p, n) = (sx(bits(args[0]), 32), bits(args[1]), bits(args[2]) as i64);
@@ -639,6 +673,31 @@ fn rt_call(mem: &mut Mem, out: &mut Vec<u8>, err: &mut Vec<u8>, i: usize, args: 
             // budget is the same number in a binary, so both refuse the very same request
             let n = bits(args[0]) as i64;
             Ok(vec![Val::P(if n <= 0 { 0 } else { mem.pages(n as u64).unwrap_or(0) })])
+        }
+        RT_READ => {
+            // the checks run in the order of @rt.write: fd, n < 0, n = 0, memory
+            let (fd, p, n) = (sx(bits(args[0]), 32), bits(args[1]), bits(args[2]) as i64);
+            let int = |x: i64| Ok(vec![Val::I(x as u64)]);
+            if fd != 0 {
+                return int(-9);
+            }
+            if n < 0 {
+                return int(-22);
+            }
+            if n == 0 {
+                return int(0);
+            }
+            mem.find(p, n as u64).map_err(ub)?;
+            let all = input.get_or_insert_with(|| {
+                let mut b = vec![];
+                let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut b);
+                b
+            });
+            // as many bytes as were asked for, fewer only when the input ends
+            let k = (n as usize).min(all.len() - *input_at);
+            mem.write(p, &all[*input_at..*input_at + k]).map_err(ub)?;
+            *input_at += k;
+            int(k as i64)
         }
         _ => unreachable!(),
     }

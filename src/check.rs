@@ -227,6 +227,7 @@ pub enum Global {
 pub const RT_PREFIX: &str = "rt.";
 pub const RT_WRITE: usize = 0;
 pub const RT_PAGES: usize = 1;
+pub const RT_READ: usize = 2;
 /// The memory budget of a program unless `--mem` says otherwise: the most @rt.pages hands out in all.
 pub const MEM_BUDGET: u64 = 1 << 30;
 
@@ -256,6 +257,7 @@ impl Program {
         vec![
             f("rt.write", vec![Ty::I32, Ty::Ptr, Ty::I64], vec![Ty::I64], &["io", "raw"]),
             f("rt.pages", vec![Ty::I64], vec![Ty::Ptr], &["alloc"]),
+            f("rt.read", vec![Ty::I32, Ty::Ptr, Ty::I64], vec![Ty::I64], &["io", "raw"]),
         ]
     }
     pub fn callee_fnty(&self, c: Callee) -> &FnTy {

@@ -89,6 +89,9 @@ pub fn emit(u: &mut Unit) -> Result<(), BuildErr> {
     if x.u.rt_reach[RT_PAGES] {
         x.rt_pages();
     }
+    if x.u.rt_reach[RT_READ] {
+        x.rt_read();
+    }
     x.rt_trap();
     Ok(())
 }
@@ -383,6 +386,45 @@ impl<'a, 'b> X<'a, 'b> {
         self.jcc(NE, again);
         self.mov_rr(RAX, R8);
         self.u.a.bind(done);
+        self.raw(&[0xC3], "ret");
+    }
+
+    fn rt_read(&mut self) {
+        let a = &mut self.u.a;
+        let (ok, nn, go, again, done) =
+            (a.label(".Lfd_ok"), a.label(".Lnot_negative"), a.label(".Lgo"), a.label(".Lagain"), a.label(".Ldone"));
+        let read = self.u.rt_labels[RT_READ];
+        self.u.a.bind(read);
+        self.u.a.note("edi = fd, rsi = p, rdx = n; the checks run in order: fd, n < 0, n = 0");
+        self.alu_i("cmp", false, RDI, 0);
+        self.jcc(E, ok);
+        self.mov_ri(RAX, -9i64 as u64);
+        self.raw(&[0xC3], "ret");
+        self.u.a.bind(ok);
+        self.alu("test", RDX, RDX);
+        self.jcc(NS, nn);
+        self.mov_ri(RAX, -22i64 as u64);
+        self.raw(&[0xC3], "ret");
+        self.u.a.bind(nn);
+        self.jcc(NE, go);
+        self.raw(&[0x31, 0xC0], "xor eax, eax");
+        self.raw(&[0xC3], "ret");
+        self.u.a.bind(go);
+        self.mov_rr(R8, RDX);
+        self.mov_rr(R9, RDX);
+        self.u.a.bind(again);
+        self.u.a.note("read(0, p, rest) until n bytes are in or the input ends");
+        self.mov_ri(RAX, 0);
+        self.mov_rr(RDX, R9);
+        self.raw(&[0x0F, 0x05], "syscall");
+        self.alu("test", RAX, RAX);
+        self.jcc(LE, done);
+        self.alu("add", RSI, RAX);
+        self.alu("sub", R9, RAX);
+        self.jcc(NE, again);
+        self.u.a.bind(done);
+        self.mov_rr(RAX, R8);
+        self.alu("sub", RAX, R9);
         self.raw(&[0xC3], "ret");
     }
 

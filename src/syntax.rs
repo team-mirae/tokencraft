@@ -28,6 +28,7 @@ pub const KEYWORDS: &[&str] = &[
     "expect",
     "expect_trap",
     "stdout",
+    "stdin",
     "type",
     "struct",
     "field",
@@ -473,7 +474,7 @@ pub enum Item {
     Data { name: String, align: i128, datums: Vec<Datum>, line: usize },
     Const { name: String, ty: Ty, value: Operand, line: usize },
     Type { name: String, line: usize },
-    Example { target: String, args: Vec<Node>, expect: Expect, stdout: Option<Vec<u8>> },
+    Example { target: String, args: Vec<Node>, stdin: Vec<u8>, expect: Expect, stdout: Option<Vec<u8>> },
 }
 
 #[derive(Clone, Debug)]
@@ -980,6 +981,14 @@ fn item(n: &Node) -> R<Item> {
             for x in &args {
                 expr(x)?;
             }
+            let stdin = if c.at_head("stdin") {
+                let mut i = c.head("stdin")?;
+                let b = i.string()?;
+                i.end()?;
+                b
+            } else {
+                vec![]
+            };
             let expect = if c.at_head("expect_trap") {
                 let mut e = c.head("expect_trap")?;
                 let k = e.int()?;
@@ -1000,7 +1009,7 @@ fn item(n: &Node) -> R<Item> {
             } else {
                 None
             };
-            Item::Example { target, args, expect, stdout }
+            Item::Example { target, args, stdin, expect, stdout }
         }
         k => return err(line, format!("expected an item (fn, extern, data, const, type or example), got ({}", k)),
     };

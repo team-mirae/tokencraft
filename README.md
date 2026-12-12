@@ -118,7 +118,7 @@ circle: 3 6 9 2 7 1 8 5 10 4
 
 `check` exits with status 1 on any diagnostic and `test` on any failing example. Surface functions are checked for grammar only, and their examples are skipped until `tokencraft lower` exists.
 
-`run` starts `(fn @main (params) (rets i32) ...)` in the interpreter. Its standard output and standard error are what the program wrote through the built-in `@rt.write`, and its exit status is the low 8 bits of what `@main` returned: 70 after a trap, with the trap line on standard error. It is the oracle the native backends are compared against.
+`run` starts `(fn @main (params) (rets i32) ...)` in the interpreter. The program reads its standard input through the built-in `@rt.read`; its standard output and standard error are what it wrote through `@rt.write`, and its exit status is the low 8 bits of what `@main` returned: 70 after a trap, with the trap line on standard error. It is the oracle the native backends are compared against.
 
 `build` compiles the same module to a static Linux executable that makes raw system calls, with no libc, assembler or linker involved. The same input gives the same bytes on every host:
 
