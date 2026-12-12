@@ -151,6 +151,14 @@ class P:
         if s.at_head("slice"): s.head("slice"); s.type(); s.close(); return
         if s.at_head("array"): s.head("array"); s.take("INT"); s.type(); s.close(); return
         if s.at_head("result"): s.head("result"); s.type(); s.type(); s.close(); return
+        if s.at_head("fnty"):
+            s.head("fnty")
+            while not s.at_head("rets"): s.type()
+            s.head("rets")
+            while s.peek()[0] != "CLOSE": s.type()
+            s.close()
+            s.head("eff"); s.many("EFFECT"); s.close()
+            s.close(); return
         s.bad("type")
     # ---- Core blocks
     def block(s):
@@ -204,7 +212,7 @@ class P:
         while s.peek()[0] != "CLOSE":
             k = s.peek()
             if k[0] == "HEAD":
-                if k[1] in ("slice", "array", "result"): s.type()
+                if k[1] in ("slice", "array", "result", "fnty"): s.type()
                 elif flat: s.bad("Core operand (no nesting in Core)")
                 else: s.op(False)
             elif k[0] in ATOMIC:
