@@ -11,7 +11,7 @@ An agent-first programming language from Mirae Research. Agents write it, read i
 
 **[tokencraft.teammirae.com](https://tokencraft.teammirae.com)** shows the first milestone: one program compiled for x86-64 and AArch64, with both binaries, both listings and what each printed.
 
-> **Status: pre-alpha.** This repository holds the draft language spec and the first part of the toolchain: `tokencraft check`, `tokencraft test` and `tokencraft run`, the reference interpreter for Core, and `tokencraft build`, a first compiler from Core to static Linux executables for x86-64 and AArch64. Surface is not compiled yet.
+> **Status: pre-alpha.** This repository holds the draft language spec and the first part of the toolchain: `tokencraft check`, `tokencraft test` and `tokencraft run`, the reference interpreter for Core, and `tokencraft build`, a first compiler from Core to static Linux executables for x86-64 and AArch64. A small standard library, written in tokencraft, gives programs a heap and three containers. Surface is not compiled yet.
 
 ## What it is
 
@@ -33,9 +33,10 @@ Where it stands: both backends are built, and every CI run compiles [`examples/m
 | --- | --- |
 | [`docs/spec.md`](docs/spec.md) | The draft spec, v0: machine model, Core and Surface, the stateless grammar, the full stack, the first milestone and the decisions. |
 | [`src/`](src/) | The `tokencraft` command, in Rust with no dependencies: line-local lexer, parser, Core checker and interpreter, and the x86-64 and AArch64 code generators with their instruction encoders and the ELF writer. |
+| [`std/`](std/) | The standard library, in tokencraft: `@std.arena`, `@std.vec`, `@std.list` and `@std.map`. It is carried inside the `tokencraft` command, so nothing needs installing. |
 | [`tests/`](tests/) | Edge cases of every Core operation, of the runtime and of the calling convention, programs that must be rejected with a named diagnostic, programs for `tokencraft run` with their exit status, the test runner, and `native.py`, which runs every example as a native binary and compares it with the interpreter. |
 | [`reference/tokencraft.py`](reference/tokencraft.py) | A reference recognizer for the lexical and syntactic grammar, in Python 3 with no dependencies. |
-| [`examples/`](examples/) | A Core module, the milestone program (`milestone.tc`, which prints factorials through `@rt.write`), a Surface module and a patch, all accepted by the recognizer. |
+| [`examples/`](examples/) | A Core module, the milestone program (`milestone.tc`, which prints factorials through `@rt.write`), a program that uses the library's three containers (`collections.tc`), a Surface module and a patch, all accepted by the recognizer. |
 | [`web/`](web/) | The product page: a template and `assemble.py`, which CI runs to fill it with the milestone program's source, both listings, both binaries and what each printed on its own machine. |
 | [`assets/`](assets/) | The tokencraft mark, lockups, wordmarks and app icons (SVG). |
 
@@ -73,6 +74,28 @@ A program can span several modules: give every file to the command, and a module
 
 ```sh
 tokencraft run tests/link/app.tc tests/link/geometry.tc
+```
+
+## The standard library
+
+Heap memory and containers come from four modules written in tokencraft. They are part of every program: `(use @std.vec)` is all it takes, and a build includes only what `@main` reaches.
+
+| Module | What it is |
+| --- | --- |
+| `@std.arena` | Memory from the system in chunks, handed out by moving a pointer; `mark` and `reset` give back everything since a point |
+| `@std.vec` | A growable array; with 1-byte elements, the byte buffer |
+| `@std.list` | A doubly linked list whose nodes keep their address |
+| `@std.map` | A hash map with a fixed hash that is walked in the order keys were put, so output never depends on the machine |
+
+There are no generics. A container is given the size of its elements once, as a number, and elements go in and out by address, so one set of routines serves every type. `at` and `pop` are bounds-checked; everything else about an element's address is the caller's to get right, which is why the library is `!raw`. [The standard library](docs/spec.md#the-standard-library) in the spec lists every function.
+
+```sh
+tokencraft run examples/collections.tc
+```
+
+```
+letters: t=4 o=2 k=1 e=3 n=3 c=1 r=2 a=3 f=2 g=2 s=2 b=1 y=1
+circle: 3 6 9 2 7 1 8 5 10 4
 ```
 
 `check` exits with status 1 on any diagnostic and `test` on any failing example. Surface functions are checked for grammar only, and their examples are skipped until `tokencraft lower` exists.

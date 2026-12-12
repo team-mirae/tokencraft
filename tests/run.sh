@@ -8,7 +8,7 @@ say() { printf '%s\n' "$*"; }
 with() { sed -n 's/^;; with //p' "$1"; }
 
 # 1. files whose examples must all pass
-for f in examples/core.tc examples/milestone.tc tests/*.tc tests/link/*.tc; do
+for f in examples/core.tc examples/milestone.tc examples/collections.tc tests/*.tc tests/link/*.tc; do
   if out=$("$T" test "$f" $(with "$f")); then say "ok   $f"; else say "FAIL $f"; say "$out"; fail=1; fi
 done
 
@@ -32,7 +32,7 @@ for f in tests/fail/*.tc; do
 done
 
 # 5. tokencraft run: the exit status, standard output and standard error named on the first lines
-for f in examples/milestone.tc tests/run/*.tc tests/link/app.tc; do
+for f in examples/milestone.tc examples/collections.tc tests/run/*.tc tests/link/app.tc; do
   want=$(sed -n 's/^;; expect-exit //p' "$f"); want=${want:-0}
   out=$("$T" run "$f" $(with "$f") 2> /dev/null); st=$?
   err=$("$T" run "$f" $(with "$f") 2>&1 > /dev/null)

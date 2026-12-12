@@ -48,8 +48,9 @@ jobs:
           diff want-status.txt out/status-${{ matrix.arch }}.txt
       - name: Interpreter output
         run: |
-          target/release/tokencraft test examples/core.tc examples/milestone.tc tests/ops.tc tests/control.tc tests/rt.tc tests/abi.tc > out/interpreter.txt
+          target/release/tokencraft test examples/core.tc examples/milestone.tc examples/collections.tc tests/*.tc > out/interpreter.txt
           target/release/tokencraft run examples/milestone.tc >> out/interpreter.txt
+          target/release/tokencraft run examples/collections.tc >> out/interpreter.txt
       - uses: actions/upload-artifact@v4
         with:
           name: built-on-${{ matrix.arch }}
