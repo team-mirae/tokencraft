@@ -579,7 +579,7 @@ Every question below was settled on 12 December 2026 by taking the recommended d
 | --- | --- | --- | --- |
 | 1 | Memory management in Surface | Explicit arenas passed to `!alloc` functions | Reference counting, or ownership and linear types |
 | 2 | Indirect calls and closures | Typed function references (`fnty`, `fnref`, `calli`) in v0, with no closures; captured state is passed as an explicit argument | Leave them out of v0, which rules out callbacks and dispatch tables |
-| 3 | Generics | None in v0; monomorphised type parameters in v1 | Type parameters from the start |
+| 3 | Generics | None in v0, and library containers are no exception: a container is one set of routines that takes the element size as a value and its elements by pointer, so nothing is instantiated per type. Monomorphised type parameters in v1 | Type parameters from the start; or type parameters bound only by size, with one body shared by every type of that size, considered and dropped on 12 December 2026 |
 | 4 | Contracts | Checked at run time in every build | Static proof with an SMT solver, falling back to run time |
 | 5 | Block closure (S7) in Core | On, strict scope: blocks see only their `in` values | Normal SSA dominance, fewer parameters but non-local reads |
 | 6 | Keyword spelling | Short English mnemonics that are one token in common tokenizers (`add`, `br`, `cbr`, `ptradd`); a spelling changes only if a token-count measurement favours another | Full words (`branch`, `branch_if`), which cost more tokens but may be generated more reliably |
