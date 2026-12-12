@@ -297,7 +297,7 @@ There are three tiers, and no exceptions or unwinding:
 
 The reference interpreter (`tokencraft test`) had to decide a few points this draft left open. Each is now part of Core, and the backends must match it:
 
-- **Operand order:** `(copy dst src n)` has memmove semantics; `(fill dst byte n)` takes an `i8` byte.
+- **Operand order:** `(copy dst src n)` has memmove semantics; `(fill dst byte n)` takes an `i8` byte. With `n = 0` neither touches memory, so any address is fine.
 - **`fmin` and `fmax`:** NaN if either operand is NaN; `-0.0` counts as below `+0.0`.
 - **`fneg` and `fabs`:** change only the sign bit, as both targets do, so they never rewrite a NaN.
 - **`zext`** also widens a `bool` to 0 or 1.
@@ -380,6 +380,27 @@ Heap memory in tokencraft comes from arenas. An arena is the address of its head
 - When a chunk is full the arena moves to the next one, asking `@rt.pages` for a new chunk twice the size of the last, up to 64 MiB, or as large as one allocation needs. After a `reset` the chunks it already has are used again before any new one is made.
 - An address allocated after a mark is dead once the arena is reset to that mark. Using it afterwards is a `!raw` error that neither the interpreter nor a binary can detect, because the memory is still the arena's.
 - Traps: code 4 for a negative size, an `align` that is not a power of two, or a mark that is not from this arena; code 5, `"out of memory"`, when `@rt.pages` returns address 0.
+
+### `@std.vec`
+
+A growable array of elements of one size, kept in an arena. A vector is the address of its header. The element size is a value given once, to `new`; elements are passed by address and copied in and out, so one vector holds `i64`, `f64` or a 24-byte record equally, and a vector of 1-byte elements is the byte buffer.
+
+| Function | Signature | Behaviour |
+| --- | --- | --- |
+| `@std.vec.new` | `(params %a ptr %elem i64) (rets ptr) (eff !alloc !raw !trap)` | An empty vector in arena `a` of elements `elem` bytes long |
+| `@std.vec.len` | `(params %v ptr) (rets i64) (eff !raw)` | The number of elements |
+| `@std.vec.at` | `(params %v ptr %i i64) (rets ptr) (eff !raw !trap)` | The address of element `i`; traps with code 2 unless `0 <= i < len` |
+| `@std.vec.data` | `(params %v ptr) (rets ptr) (eff !raw)` | The address of element 0; the elements lie one after another |
+| `@std.vec.push` | `(params %v ptr %x ptr) (rets) (eff !alloc !raw !trap)` | Adds a copy of the element at `x` at the end |
+| `@std.vec.append` | `(params %v ptr %p ptr %n i64) (rets) (eff !alloc !raw !trap)` | Adds copies of the `n` elements at `p`, which may point into the vector itself |
+| `@std.vec.extend` | `(params %v ptr %n i64) (rets ptr) (eff !alloc !raw !trap)` | Adds `n` zero-filled elements and returns the address of the first |
+| `@std.vec.reserve` | `(params %v ptr %extra i64) (rets) (eff !alloc !raw !trap)` | Makes room for `extra` more elements |
+| `@std.vec.pop` | `(params %v ptr %out ptr) (rets) (eff !raw !trap)` | Removes the last element, copying it to `out`; traps with code 2 when empty |
+| `@std.vec.clear` | `(params %v ptr) (rets) (eff !raw)` | Removes every element and keeps the memory |
+
+- **Growing moves the elements** to a block at least twice as large; the old block stays in the arena until a `reset`. An address from `at`, `data` or `extend` is dead once the vector has grown: read the element again through `at`.
+- **Only `at` and `pop` are bounds-checked.** Reading through an address past the element it was given for is a `!raw` error like any other.
+- Traps: code 2 for an index out of bounds; code 4 for an element size that is not positive or a negative count; code 5 when the arena has no memory or a size does not fit in 64 bits.
 
 ## The full stack
 

@@ -684,9 +684,12 @@ fn exec(mem: &mut Mem, fr: &mut Frame, op: &COp) -> Result<Option<Vec<Val>>, Out
             Ok(Some(vec![]))
         }
         COp::Fill(p, v, n) => {
+            // like copy, a fill of 0 bytes touches no memory, whatever the address
             let n = i(n);
-            mem.find(i(p), n).map_err(ub)?;
-            mem.write(i(p), &vec![i(v) as u8; n as usize]).map_err(ub)?;
+            if n > 0 {
+                mem.find(i(p), n).map_err(ub)?;
+                mem.write(i(p), &vec![i(v) as u8; n as usize]).map_err(ub)?;
+            }
             Ok(Some(vec![]))
         }
         COp::PtrAdd(p, n) => one(Val::P(i(p).wrapping_add(i(n)))),
