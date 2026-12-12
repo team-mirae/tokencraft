@@ -1,0 +1,95 @@
+name: release
+
+# Pushing a tag v<version> builds the toolchain for every supported host, tests each build on
+# that host, and publishes them as a GitHub release: the official place to download tokencraft.
+# Running the workflow by hand builds and tests the same archives without publishing anything.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - host: linux-amd64
+            runner: ubuntu-24.04
+            rust: x86_64-unknown-linux-musl
+            native: amd64
+          - host: linux-arm64
+            runner: ubuntu-24.04-arm
+            rust: aarch64-unknown-linux-musl
+            native: arm64
+          - host: macos-arm64
+            runner: macos-latest
+            rust: aarch64-apple-darwin
+          - host: macos-amd64
+            runner: macos-latest
+            rust: x86_64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal --target ${{ matrix.rust }} && rustup default stable
+      - name: Rosetta, to run the amd64 build on this arm64 machine
+        if: matrix.host == 'macos-amd64'
+        run: softwareupdate --install-rosetta --agree-to-license
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.rust }}
+      - name: The tag is the version the command reports
+        if: github.ref_type == 'tag'
+        run: |
+          got=$(target/${{ matrix.rust }}/release/tokencraft version)
+          want="(tokencraft ${GITHUB_REF_NAME#v} (lang 0))"
+          [ "$got" = "$want" ] || { echo "tag $GITHUB_REF_NAME, but the command says $got"; exit 1; }
+      - name: Tests, with the binary that ships
+        run: tests/run.sh target/${{ matrix.rust }}/release/tokencraft
+      - name: Native binaries behave as the interpreter does
+        if: matrix.native
+        run: python3 tests/native.py target/${{ matrix.rust }}/release/tokencraft ${{ matrix.native }}
+      - name: Package
+        run: |
+          mkdir pkg
+          cp target/${{ matrix.rust }}/release/tokencraft LICENSE pkg/
+          tar -czf tokencraft-${{ matrix.host }}.tar.gz -C pkg tokencraft LICENSE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tokencraft-${{ matrix.host }}
+          path: tokencraft-${{ matrix.host }}.tar.gz
+
+  publish:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Checksums
+        run: sha256sum tokencraft-*.tar.gz > SHA256SUMS && cat SHA256SUMS
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'NOTES'
+          The `tokencraft` command for Linux and macOS, on amd64 and arm64. Each archive holds the one binary and the license; the Linux binaries are static. Every build passed the test suite on its own host before it was published.
+
+          ```sh
+          os=$(uname -s | tr A-Z a-z | sed 's/darwin/macos/'); arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+          curl -fsSL https://github.com/team-mirae/tokencraft/releases/download/TAG/tokencraft-$os-$arch.tar.gz | tar xz
+          ./tokencraft version
+          ```
+
+          `SHA256SUMS` lists the checksum of every archive. tokencraft is pre-alpha: see the README for what works.
+          NOTES
+          sed -i "s/TAG/$GITHUB_REF_NAME/" notes.md
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "tokencraft ${GITHUB_REF_NAME#v}" --notes-file notes.md --generate-notes \
+            tokencraft-*.tar.gz SHA256SUMS

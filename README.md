@@ -39,14 +39,27 @@ Where it stands: both backends are built, and every CI run compiles [`examples/m
 | [`web/`](web/) | The product page: a template and `assemble.py`, which CI runs to fill it with the milestone program's source, both listings, both binaries and what each printed on its own machine. |
 | [`assets/`](assets/) | The tokencraft mark, lockups, wordmarks and app icons (SVG). |
 
-## Use it
+## Install
+
+[GitHub Releases](https://github.com/team-mirae/tokencraft/releases) is the official place to download the toolchain. Each release has one archive per host, for Linux and macOS on amd64 and arm64, holding the single `tokencraft` binary, and a `SHA256SUMS` file. The Linux binaries are static. Every archive passed the test suite on its own host before it was published.
 
 ```sh
-cargo build --release
-target/release/tokencraft check examples/core.tc
-target/release/tokencraft test examples/core.tc
-target/release/tokencraft run examples/milestone.tc
-tests/run.sh target/release/tokencraft
+os=$(uname -s | tr A-Z a-z | sed 's/darwin/macos/'); arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+curl -fsSL https://github.com/team-mirae/tokencraft/releases/latest/download/tokencraft-$os-$arch.tar.gz | tar xz
+./tokencraft version
+```
+
+A release is cut by pushing a tag `v<version>` that matches the version in `Cargo.toml`; the release workflow builds, tests and publishes it. To build from source instead, `cargo build --release` needs only a Rust toolchain.
+
+## Use it
+
+With `tokencraft` on your path, from a checkout of this repository:
+
+```sh
+tokencraft check examples/core.tc
+tokencraft test examples/core.tc
+tokencraft run examples/milestone.tc
+tests/run.sh "$(command -v tokencraft)"
 ```
 
 Every subcommand is stateless and prints tokencraft forms on standard output, so an agent reads results the same way it reads code:
@@ -63,9 +76,9 @@ Every subcommand is stateless and prints tokencraft forms on standard output, so
 `build` compiles the same module to a static Linux executable that makes raw system calls, with no libc, assembler or linker involved. The same input gives the same bytes on every host:
 
 ```sh
-target/release/tokencraft build --target amd64 -o milestone-amd64 --asm milestone-amd64.s examples/milestone.tc
-target/release/tokencraft build --target arm64 -o milestone-arm64 --asm milestone-arm64.s examples/milestone.tc
-python3 tests/native.py target/release/tokencraft amd64    # on an x86-64 Linux machine; arm64 on an AArch64 one
+tokencraft build --target amd64 -o milestone-amd64 --asm milestone-amd64.s examples/milestone.tc
+tokencraft build --target arm64 -o milestone-arm64 --asm milestone-arm64.s examples/milestone.tc
+python3 tests/native.py "$(command -v tokencraft)" amd64    # on an x86-64 Linux machine; arm64 on an AArch64 one
 ```
 
 ```lisp
