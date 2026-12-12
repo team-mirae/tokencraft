@@ -20,8 +20,8 @@ use syntax::{Expect, File, Item, Node, Ty};
 
 const USAGE: &str = "(usage
   (tokencraft check FILE...)
-  (tokencraft test [--fuel N] [--mem N] FILE...)
-  (tokencraft run [--fuel N] [--mem N] FILE [MODULE...])
+  (tokencraft test [--fuel N] [--mem N] [--mem-report] FILE...)
+  (tokencraft run [--fuel N] [--mem N] [--mem-report] FILE [MODULE...])
   (tokencraft build --target amd64|arm64 [--mem N] [-o OUT] [--asm OUT] FILE [MODULE...])
   (tokencraft version))";
 
@@ -242,7 +242,7 @@ fn cmd_check(files: &[String]) -> i32 {
     status
 }
 
-fn cmd_test(files: &[String], fuel: u64, mem: u64) -> i32 {
+fn cmd_test(files: &[String], fuel: u64, mem: u64, report: bool) -> i32 {
     let set = Set::load(files);
     let c = set.check();
     let p = &c.program;
@@ -330,6 +330,9 @@ fn cmd_test(files: &[String], fuel: u64, mem: u64) -> i32 {
                 _ => unreachable!(),
             };
             let mut mach = Machine::new(p, fuel, mem);
+            if report {
+                mach.watch_memory();
+            }
             let out = mach.run(Callee::Fn(fi), argv);
             let (mut ok, mut got) = match (&out, expect, &want) {
                 (Outcome::Ok(vs), _, Some(w)) => {
@@ -378,6 +381,9 @@ fn cmd_test(files: &[String], fuel: u64, mem: u64) -> i32 {
                 println!("(fail {} {} {})", head, form("want", &want_text), form("got", &got));
                 fail += 1;
             }
+            for line in &mach.report {
+                println!("  {}", line);
+            }
         }
         println!("(summary (file {}) (pass {}) (fail {}) (skip {}))", quote(f.as_bytes()), pass, fail, skip);
         if fail > 0 {
@@ -389,7 +395,7 @@ fn cmd_test(files: &[String], fuel: u64, mem: u64) -> i32 {
 
 /// Runs @main of the first file under the interpreter; the other files are modules it may use. Standard output and error carry only what the program wrote,
 /// then one line on standard error if it did not return. This is the oracle for the backends.
-fn cmd_run(files: &[String], fuel: u64, mem: u64) -> i32 {
+fn cmd_run(files: &[String], fuel: u64, mem: u64, report: bool) -> i32 {
     let set = Set::load(files);
     let c = set.check();
     let problems = set.problems(&c, files);
@@ -408,6 +414,9 @@ fn cmd_run(files: &[String], fuel: u64, mem: u64) -> i32 {
         }
     };
     let mut mach = Machine::new(p, fuel, mem);
+    if report {
+        mach.watch_memory();
+    }
     let out = mach.run(Callee::Fn(fi), vec![]);
     use std::io::Write;
     let wrote = std::io::stdout().write_all(&mach.out).and_then(|_| std::io::stdout().flush());
@@ -416,7 +425,7 @@ fn cmd_run(files: &[String], fuel: u64, mem: u64) -> i32 {
         return 3;
     }
     let trace = mach.trace.clone();
-    match out {
+    let status = match out {
         Outcome::Ok(vs) => match vs.as_slice() {
             [Val::I(x)] => (*x & 0xff) as i32,
             _ => unreachable!(),
@@ -437,7 +446,11 @@ fn cmd_run(files: &[String], fuel: u64, mem: u64) -> i32 {
             eprintln!("(unsupported {} {})", quote(msg.as_bytes()), at(&path, &trace));
             3
         }
+    };
+    for line in &mach.report {
+        eprintln!("{}", line);
     }
+    status
 }
 
 /// Compiles the first file, with the other files as modules it may use, to a static Linux executable. It writes the executable only where -o
@@ -495,18 +508,19 @@ fn write_file(path: &str, bytes: &[u8], executable: bool) -> std::io::Result<()>
     Ok(())
 }
 
-/// Splits `[--fuel N] [--mem N] FILE...`; None if a number is not one.
-fn limits_and_files(args: &[String]) -> Option<(u64, u64, Vec<String>)> {
-    let (mut fuel, mut mem, mut files) = (100_000_000u64, check::MEM_BUDGET, vec![]);
+/// Splits `[--fuel N] [--mem N] [--mem-report] FILE...`; None if a number is not one.
+fn limits_and_files(args: &[String]) -> Option<(u64, u64, bool, Vec<String>)> {
+    let (mut fuel, mut mem, mut report, mut files) = (100_000_000u64, check::MEM_BUDGET, false, vec![]);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--fuel" => fuel = it.next().and_then(|n| n.parse().ok())?,
             "--mem" => mem = it.next().and_then(|n| n.parse().ok())?,
+            "--mem-report" => report = true,
             _ => files.push(a.clone()),
         }
     }
-    Some((fuel, mem, files))
+    Some((fuel, mem, report, files))
 }
 
 fn main() {
@@ -518,7 +532,7 @@ fn main() {
         }
         Some("check") if args.len() > 1 => cmd_check(&args[1..]),
         Some("test") => match limits_and_files(&args[1..]) {
-            Some((fuel, mem, files)) if !files.is_empty() => cmd_test(&files, fuel, mem),
+            Some((fuel, mem, report, files)) if !files.is_empty() => cmd_test(&files, fuel, mem, report),
             _ => {
                 println!("{}", USAGE);
                 2
@@ -554,7 +568,7 @@ fn main() {
             }
         }
         Some("run") => match limits_and_files(&args[1..]) {
-            Some((fuel, mem, files)) if !files.is_empty() => cmd_run(&files, fuel, mem),
+            Some((fuel, mem, report, files)) if !files.is_empty() => cmd_run(&files, fuel, mem, report),
             _ => {
                 println!("{}", USAGE);
                 2

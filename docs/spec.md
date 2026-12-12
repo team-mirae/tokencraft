@@ -312,7 +312,7 @@ The reference interpreter (`tokencraft test`) had to decide a few points this dr
 - **Captured output:** the interpreter keeps what a program writes in memory, and reports `limit` once standard output and standard error together pass 64 MiB.
 - **Heap in the interpreter:** each `@rt.pages` call is a live region of exactly `n` bytes, so a read or write past them is reported as `undefined` even where a real page would have slack.
 - **`tail` to a runtime function** frees the frame and then acts like a return of the function's results, so a buffer in the caller's own frame is already dead when `@rt.write` reads it.
-- **`--mem N`** sets the memory budget for `run`, `test` and `build`.
+- **`--mem N`** sets the memory budget for `run`, `test` and `build`. **`--mem-report`** makes `run` print the memory report on standard error after everything else, and `test` print it under each example.
 - **`tokencraft run`:** runs `@main` and is the oracle the backends are compared against. It writes what the program wrote to standard output and standard error, and exits with the low 8 bits of `@main`'s result. A trap adds the one trap line on standard error and exits with status 70. Failures only the interpreter can see (`undefined`, `limit`, `unsupported`) add one line of the same shape and exit with status 3; a file that does not check prints its diagnostics on standard error and exits with status 1.
 
 ### Surface lowering
@@ -374,7 +374,23 @@ There are no generics (decision 3), so library routines take sizes as values and
 
 **A runaway is stopped by the memory budget.** A program that allocates without end reaches its budget, `@rt.pages` returns address 0, and the arena traps with code 5. The trap's trace names the instruction of the program that asked for the memory, and it is the same instruction in the interpreter and in a binary, because both count the same bytes against the same number. A runaway therefore ends in one line that says where, instead of a machine out of memory or a process killed by the system with no word.
 
-Detection of hanging memory is not built yet.
+**Hanging memory is found by the interpreter.** `tokencraft run --mem-report` and `tokencraft test --mem-report` record every allocation and, when the entry function returns or the run is stopped, report what the program can still reach and what is hanging:
+
+```lisp
+(trap 5 "out of memory" (at @std.arena/@grow/^full/0) (from @std.arena/@alloc/^grow/0 @std.vec/@reserve/^copy/2 @std.vec/@extend/^entry/0 @t.garbage/@numbers/^entry/1 @t.garbage/@main/^loop/0))
+(memory (budget 1048576) (taken 1048576) (allocated 1037320) (reachable 8080) (hanging 1029240))
+(site @t.garbage/@numbers/^entry/1 (reachable (blocks 1) (bytes 8000)) (hanging (blocks 129) (bytes 1024080)))
+(site @t.garbage/@numbers/^entry/0 (reachable (blocks 2) (bytes 80)) (hanging (blocks 129) (bytes 5160)))
+```
+
+- **`memory`** gives the budget, the bytes taken from `@rt.pages`, and the bytes of every allocation the program still has, split into reachable and hanging. Memory given back by a `reset` is in neither: it is the arena's again.
+- **`site`** lines split the same by the instruction that asked for the memory, the most hanging bytes first. Memory a container takes is charged to the nearest call outside the library, so the line names the program's own `push`, not the arena.
+- **Reaching is by address.** The search starts from what the program holds at that moment: the values of the current block of every function still running, their `stack` slots, and the `data` items. Any 8 bytes there that are an address inside an allocation reach it, and its bytes are then searched the same way, at every byte offset. An address anywhere inside an allocation reaches all of it, so holding the address of one field keeps the object. An address just past the end does not.
+- **Block closure makes holding exact.** A Core block holds only its `in` values and its own lets, so a value not passed on to the next block is no longer held, and the report sees that.
+- **The containers clear what they give up.** `pop`, `clear` and `remove` zero the element they vacate, so an address that was removed from a container cannot keep its object reachable from inside the container's memory.
+- **The search is cautious in one direction.** A number that happens to equal an address inside an allocation counts as reaching it, so the report can call reachable what is in truth hanging, never the reverse. The interpreter's heap addresses start at 2^44, far from ordinary numbers.
+- **The report is facts, not a verdict.** Some hanging memory is expected: the block a vector grew out of hangs by design. What marks a leak is hanging memory that grows with the work done, as on the first `site` line above. Nothing fails a run for hanging memory; the budget is what stops a program.
+- **Only the interpreter reports.** A binary enforces the budget and prints the trace; it does not record allocations.
 
 ### `@std.arena`
 

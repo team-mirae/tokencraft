@@ -1,0 +1,26 @@
+;; mem 1048576
+;; a program that makes a new vector on every turn of a loop and drops the last one: it runs into
+;; its memory budget, and the report shows which instruction's memory is hanging
+(module @t.garbage
+  (lang 0)
+  (use @std.arena)
+  (use @std.vec)
+  (fn @numbers (params %a ptr %n i64) (rets ptr) (eff !alloc !raw !trap)
+    (block ^entry (in %a ptr %n i64)
+      (let %v (call @std.vec.new %a 8))
+      (let %p (call @std.vec.extend %v %n))
+      (ret %v)
+    )
+  )
+  (fn @main (params) (rets i32) (eff !alloc !raw !trap)
+    (block ^entry (in)
+      (let %a (call @std.arena.new 0))
+      (let %first (call @numbers %a 10))
+      (br ^loop %a %first)
+    )
+    (block ^loop (in %a ptr %last ptr)
+      (let %v (call @numbers %a 1000))
+      (br ^loop %a %v)
+    )
+  )
+)

@@ -373,6 +373,12 @@
       (let %e (call @entry %m %ei))
       (let %lp (ptradd %e 8))
       (do (store i64 %lp 0))
+      ;; the key and the value are cleared, so an address they held is really gone from the map
+      (let %sp (ptradd %m 64))
+      (let %esize (load i64 %sp))
+      (let %rest (sub i64 %esize 16))
+      (let %kv (ptradd %e 16))
+      (do (fill %kv 0 %rest))
       (let %np (ptradd %m 16))
       (let %len (load i64 %np))
       (let %len2 (sub i64 %len 1))

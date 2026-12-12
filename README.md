@@ -93,6 +93,18 @@ The developer does not manage memory: a program allocates and never frees. The t
 (trap 5 "out of memory" (at @std.arena/@grow/^full/0) (from @std.arena/@alloc/^grow/0 @std.vec/@reserve/^copy/2 @std.vec/@extend/^entry/0 @std.vec/@push/^entry/0 @r.runaway/@remember/^entry/2 @r.runaway/@main/^loop/0))
 ```
 
+Memory the program can no longer reach is called hanging. `--mem-report` makes the interpreter record every allocation and report, by the instruction that asked for it, how much is still reachable and how much is hanging:
+
+```sh
+tokencraft run --mem 1048576 --mem-report tests/report/garbage.tc
+```
+
+```lisp
+(memory (budget 1048576) (taken 1048576) (allocated 1037320) (reachable 8080) (hanging 1029240))
+(site @t.garbage/@numbers/^entry/1 (reachable (blocks 1) (bytes 8000)) (hanging (blocks 129) (bytes 1024080)))
+(site @t.garbage/@numbers/^entry/0 (reachable (blocks 2) (bytes 80)) (hanging (blocks 129) (bytes 5160)))
+```
+
 There are no generics. A container is given the size of its elements once, as a number, and elements go in and out by address, so one set of routines serves every type. `at` and `pop` are bounds-checked; everything else about an element's address is the caller's to get right, which is why the library is `!raw`. [The standard library](docs/spec.md#the-standard-library) in the spec lists every function.
 
 ```sh

@@ -13,7 +13,7 @@ standard output, standard error and the exit status must all match.
 import glob, os, shlex, subprocess, sys, tempfile
 
 DEFAULT = ["examples/core.tc", "examples/milestone.tc", "examples/collections.tc", "tests/*.tc", "tests/run/*.tc",
-           "tests/link/*.tc"]
+           "tests/link/*.tc", "tests/report/*.tc"]
 
 def read(src):
     """A small reader for the bracket tree: a list is [keyword, child...], an atom is its text."""

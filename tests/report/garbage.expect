@@ -1,0 +1,4 @@
+(trap 5 "out of memory" (at @std.arena/@grow/^full/0) (from @std.arena/@alloc/^grow/0 @std.vec/@reserve/^copy/2 @std.vec/@extend/^entry/0 @t.garbage/@numbers/^entry/1 @t.garbage/@main/^loop/0))
+(memory (budget 1048576) (taken 1048576) (allocated 1037320) (reachable 8080) (hanging 1029240))
+(site @t.garbage/@numbers/^entry/1 (reachable (blocks 1) (bytes 8000)) (hanging (blocks 129) (bytes 1024080)))
+(site @t.garbage/@numbers/^entry/0 (reachable (blocks 2) (bytes 80)) (hanging (blocks 129) (bytes 5160)))

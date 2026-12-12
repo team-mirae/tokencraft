@@ -2,7 +2,7 @@
 
 use crate::check::*;
 use crate::syntax::Ty;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 pub enum Outcome {
     Ok(Vec<Val>),
@@ -177,6 +177,105 @@ struct Frame {
     pc: usize,
     env: Vec<Val>,
     stack: Vec<u64>,
+    /// Set on a call of the allocator while memory is watched: what to record when it returns.
+    note: Option<Note>,
+}
+
+enum Note {
+    Alloc { arena: u64, size: u64, site: usize },
+    Mark { arena: u64 },
+    Reset { arena: u64, mark: u64 },
+}
+
+/// One piece of memory a program was given, and the instruction of the program that asked.
+struct Block {
+    size: u64,
+    site: usize,
+    arena: u64,
+    /// Its number among the allocations of its arena, to know what a reset gives back.
+    seq: u64,
+}
+
+/// The record of every allocation still held, kept only when a command asks for a memory report.
+/// The interpreter knows the library's allocator by name: @std.arena's alloc, mark and reset.
+pub struct Watch {
+    hooks: [Option<usize>; 3],
+    arena_module: Option<usize>,
+    blocks: BTreeMap<u64, Block>,
+    sites: Vec<String>,
+    seq: HashMap<u64, u64>,
+    marks: HashMap<(u64, u64), u64>,
+}
+
+fn in_std(p: &Program, f: usize) -> bool {
+    let name = &p.mods[p.fns[f].module].name;
+    name == "std" || name.starts_with("std.")
+}
+
+impl Watch {
+    fn new(p: &Program) -> Watch {
+        let arena_module = p.mods.iter().position(|m| m.name == "std.arena");
+        let hook = |name: &str| p.fns.iter().position(|f| Some(f.module) == arena_module && f.name == name);
+        Watch {
+            hooks: [hook("alloc"), hook("mark"), hook("reset")],
+            arena_module,
+            blocks: BTreeMap::new(),
+            sites: vec![],
+            seq: HashMap::new(),
+            marks: HashMap::new(),
+        }
+    }
+    fn site(&mut self, path: String) -> usize {
+        match self.sites.iter().position(|s| *s == path) {
+            Some(i) => i,
+            None => {
+                self.sites.push(path);
+                self.sites.len() - 1
+            }
+        }
+    }
+    /// The instruction a piece of memory is charged to: the nearest call that is not inside the
+    /// library, so memory a container takes is charged to the program's call into the container.
+    fn charged(p: &Program, frames: &[Frame]) -> String {
+        let path = |f: &Frame| {
+            let b = &p.fns[f.f].blocks.as_ref().unwrap()[f.b];
+            b.insts.get(f.pc).map(|i| i.path.clone()).unwrap_or_else(|| b.term_path.clone())
+        };
+        match frames.iter().rev().find(|f| !in_std(p, f.f)).or(frames.first()) {
+            Some(f) => path(f),
+            None => "@".into(),
+        }
+    }
+    fn add(&mut self, addr: u64, size: u64, site: usize, arena: u64) {
+        // memory handed out again replaces whatever record was left of its earlier use
+        let stale: Vec<u64> = self.blocks.range(addr..addr.saturating_add(size.max(1))).map(|(a, _)| *a).collect();
+        for a in stale {
+            self.blocks.remove(&a);
+        }
+        let seq = self.seq.entry(arena).or_insert(0);
+        self.blocks.insert(addr, Block { size, site, arena, seq: *seq });
+        *seq += 1;
+    }
+    fn returned(&mut self, note: Note, vals: &[Val]) {
+        match note {
+            Note::Alloc { arena, size, site } => self.add(bits(vals[0]), size, site, arena),
+            Note::Mark { arena } => {
+                let seq = *self.seq.get(&arena).unwrap_or(&0);
+                self.marks.insert((arena, bits(vals[0])), seq);
+            }
+            Note::Reset { arena, mark } => {
+                if let Some(cut) = self.marks.get(&(arena, mark)).copied() {
+                    self.blocks.retain(|_, b| b.arena != arena || b.seq < cut);
+                    self.seq.insert(arena, cut);
+                }
+            }
+        }
+    }
+    /// The block an address lies in, if any. An address just past a block does not count.
+    fn block_of(&self, v: u64) -> Option<u64> {
+        let (a, b) = self.blocks.range(..=v).next_back()?;
+        (v - a < b.size || (b.size == 0 && v == *a)).then_some(*a)
+    }
 }
 
 pub struct Machine<'a> {
@@ -189,6 +288,10 @@ pub struct Machine<'a> {
     /// When a run did not return: the calls that led to the instruction it stopped at, nearest
     /// first, each the path of a call instruction, with "..." last if there were more.
     pub trace: Vec<String>,
+    /// The memory report, when memory is watched: taken as the entry function returns, or
+    /// where the run stopped.
+    pub watch: Option<Watch>,
+    pub report: Vec<String>,
 }
 
 enum Step {
@@ -202,7 +305,103 @@ enum Step {
 
 impl<'a> Machine<'a> {
     pub fn new(p: &'a Program, fuel: u64, budget: u64) -> Machine<'a> {
-        Machine { p, mem: Mem::new(p, budget), fuel, out: vec![], err: vec![], trace: vec![] }
+        let mem = Mem::new(p, budget);
+        Machine { p, mem, fuel, out: vec![], err: vec![], trace: vec![], watch: None, report: vec![] }
+    }
+
+    /// Records every allocation from here on, for a memory report.
+    pub fn watch_memory(&mut self) {
+        self.watch = Some(Watch::new(self.p));
+    }
+
+    /// What to record when the call of `c` that is about to start returns.
+    fn note(&mut self, c: Callee, args: &[Val], frames: &[Frame]) -> Option<Note> {
+        let p = self.p;
+        let w = self.watch.as_mut()?;
+        let i = match c {
+            Callee::Fn(i) => Some(i),
+            _ => None,
+        };
+        if i.is_some() && i == w.hooks[0] {
+            let site = w.site(Watch::charged(p, frames));
+            Some(Note::Alloc { arena: bits(args[0]), size: bits(args[1]), site })
+        } else if i.is_some() && i == w.hooks[1] {
+            Some(Note::Mark { arena: bits(args[0]) })
+        } else if i.is_some() && i == w.hooks[2] {
+            Some(Note::Reset { arena: bits(args[0]), mark: bits(args[1]) })
+        } else {
+            None
+        }
+    }
+
+    /// Which memory the program can still reach and which is hanging, by the instruction that
+    /// asked for it. Reaching is by address: the values of every live frame, its stack slots and
+    /// the data items are searched for addresses inside a block, then that block's bytes are
+    /// searched the same way, at every byte offset.
+    fn memory_report(&self, frames: &[Frame]) -> Vec<String> {
+        let w = match &self.watch {
+            Some(w) => w,
+            None => return vec![],
+        };
+        let mut reached: std::collections::BTreeSet<u64> = Default::default();
+        let mut todo: Vec<u64> = vec![];
+        let (lo, hi) = (HEAP_BASE, self.mem.heap);
+        let see = |v: u64, reached: &mut std::collections::BTreeSet<u64>, todo: &mut Vec<u64>| {
+            if v >= lo && v < hi {
+                if let Some(a) = w.block_of(v) {
+                    if reached.insert(a) {
+                        todo.push(a);
+                    }
+                }
+            }
+        };
+        let scan = |bytes: &[u8], reached: &mut std::collections::BTreeSet<u64>, todo: &mut Vec<u64>| {
+            for k in 0..bytes.len().saturating_sub(7) {
+                see(u64::from_le_bytes(bytes[k..k + 8].try_into().unwrap()), reached, todo);
+            }
+        };
+        for f in frames {
+            for v in &f.env {
+                scan(&bits(*v).to_le_bytes(), &mut reached, &mut todo);
+            }
+            for s in &f.stack {
+                scan(&self.mem.regions[s], &mut reached, &mut todo);
+            }
+        }
+        for d in &self.mem.data_addr {
+            scan(&self.mem.regions[d], &mut reached, &mut todo);
+        }
+        while let Some(a) = todo.pop() {
+            if let Ok(bytes) = self.mem.read(a, w.blocks[&a].size) {
+                scan(&bytes, &mut reached, &mut todo);
+            }
+        }
+        // per site: blocks and bytes reachable, blocks and bytes hanging
+        let mut per = vec![[0u64; 4]; w.sites.len()];
+        for (a, b) in &w.blocks {
+            let k = if reached.contains(a) { 0 } else { 2 };
+            per[b.site][k] += 1;
+            per[b.site][k + 1] += b.size;
+        }
+        let sum = |k: usize| per.iter().map(|s| s[k]).sum::<u64>();
+        let mut lines = vec![format!(
+            "(memory (budget {}) (taken {}) (allocated {}) (reachable {}) (hanging {}))",
+            self.mem.budget,
+            self.mem.heap_used,
+            sum(1) + sum(3),
+            sum(1),
+            sum(3)
+        )];
+        let mut order: Vec<usize> = (0..per.len()).filter(|i| per[*i][0] + per[*i][2] > 0).collect();
+        order.sort_by(|x, y| per[*y][3].cmp(&per[*x][3]).then(w.sites[*x].cmp(&w.sites[*y])));
+        for i in order {
+            let s = per[i];
+            lines.push(format!(
+                "(site {} (reachable (blocks {}) (bytes {})) (hanging (blocks {}) (bytes {})))",
+                w.sites[i], s[0], s[1], s[2], s[3]
+            ));
+        }
+        lines
     }
 
     fn frame(&self, c: Callee, args: Vec<Val>, path: &str) -> Result<Frame, Outcome> {
@@ -220,7 +419,7 @@ impl<'a> Machine<'a> {
                 Some(bs) => {
                     let mut env = args;
                     env.resize(bs[0].nslots, Val::B(false));
-                    Ok(Frame { f: i, b: 0, pc: 0, env, stack: vec![] })
+                    Ok(Frame { f: i, b: 0, pc: 0, env, stack: vec![], note: None })
                 }
             },
         }
@@ -230,6 +429,7 @@ impl<'a> Machine<'a> {
         let mut frames = vec![];
         let out = self.go(c, args, &mut frames);
         if !matches!(out, Outcome::Ok(_)) && !frames.is_empty() {
+            self.report = self.memory_report(&frames);
             // every frame under the top one is waiting in a call instruction
             let callers = &frames[..frames.len() - 1];
             self.trace = callers
@@ -315,6 +515,13 @@ impl<'a> Machine<'a> {
                     // a runtime function runs inline: no frame, and its results land like any call's
                     match rt_call(&mut self.mem, &mut self.out, &mut self.err, i, &args) {
                         Ok(vals) => {
+                            // memory a program takes itself, not through the library's allocator
+                            if let (RT_PAGES, Some(w), Val::P(a)) = (i, self.watch.as_mut(), vals[0]) {
+                                if a != 0 && Some(prog.fns[top.f].module) != w.arena_module {
+                                    let site = w.site(path.clone());
+                                    w.add(a, bits(args[0]), site, 0);
+                                }
+                            }
                             for (s, v) in blk.insts[top.pc].outs.iter().zip(vals) {
                                 top.env[*s] = v;
                             }
@@ -329,8 +536,12 @@ impl<'a> Machine<'a> {
                         return Outcome::Limit { msg: format!("call depth passed {}", MAX_DEPTH), path: p };
                     }
                     let p = path.clone();
+                    let note = self.note(c, &args, frames);
                     match self.frame(c, args, &p) {
-                        Ok(f) => frames.push(f),
+                        Ok(mut f) => {
+                            f.note = note;
+                            frames.push(f)
+                        }
                         Err(o) => return o,
                     }
                 }
@@ -351,14 +562,25 @@ impl<'a> Machine<'a> {
                             Err(o) => return fix_path(o, &p),
                         }
                     } else {
+                        let note = self.note(c, &args, frames);
                         match self.frame(c, args, &p) {
-                            Ok(f) => frames.push(f),
+                            Ok(mut f) => {
+                                f.note = note;
+                                frames.push(f)
+                            }
                             Err(o) => return o,
                         }
                     }
                 }
                 Step::Ret(vals) => {
+                    if frames.len() == 1 {
+                        // the entry function returns: what it still holds is what is reachable
+                        self.report = self.memory_report(frames);
+                    }
                     let old = frames.pop().unwrap();
+                    if let (Some(n), Some(w)) = (old.note, self.watch.as_mut()) {
+                        w.returned(n, &vals);
+                    }
                     for s in old.stack {
                         self.mem.free(s);
                     }

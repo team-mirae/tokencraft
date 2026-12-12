@@ -10,12 +10,12 @@ with() { sed -n 's/^;; with //p' "$1"; }
 mem() { sed -n 's/^;; mem \(.*\)/--mem \1/p' "$1"; }
 
 # 1. files whose examples must all pass
-for f in examples/core.tc examples/milestone.tc examples/collections.tc tests/*.tc tests/link/*.tc; do
+for f in examples/core.tc examples/milestone.tc examples/collections.tc tests/*.tc tests/link/*.tc tests/report/hanging.tc; do
   if out=$("$T" test "$f" $(with "$f")); then say "ok   $f"; else say "FAIL $f"; say "$out"; fail=1; fi
 done
 
 # 2. files that must check cleanly, including Surface and patches
-if out=$("$T" check examples/*.tc tests/*.tc tests/link/*.tc std/*.tc); then say "ok   check examples and tests"; else say "FAIL check"; say "$out"; fail=1; fi
+if out=$("$T" check examples/*.tc tests/*.tc tests/link/*.tc tests/report/*.tc std/*.tc); then say "ok   check examples and tests"; else say "FAIL check"; say "$out"; fail=1; fi
 
 # 3. files the checker must reject, with the code named on their first line
 for f in tests/reject/*.tc tests/link/reject/*.tc; do
@@ -46,7 +46,15 @@ for f in examples/milestone.tc examples/collections.tc tests/run/*.tc tests/link
 done
 [ "$("$T" run examples/milestone.tc | tail -n 1)" = "20! = 2432902008176640000" ] || { say "FAIL run examples/milestone.tc: last line"; fail=1; }
 
-# 6. tokencraft build: both targets build, the same input gives the same bytes, and what a
+# 6. the memory report: what is reachable and what is hanging, by the instruction that asked for
+#    the memory, compared with the report kept beside each file
+for f in tests/report/*.tc; do
+  want=$(cat "${f%.tc}.expect")
+  if grep -q '(fn @main ' "$f"; then got=$("$T" run $(mem "$f") --mem-report "$f" 2>&1 > /dev/null); else got=$("$T" test --mem-report "$f"); fi
+  if [ "$got" = "$want" ]; then say "ok   report $f"; else say "FAIL report $f"; say "$got"; fail=1; fi
+done
+
+# 7. tokencraft build: both targets build, the same input gives the same bytes, and what a
 #    backend cannot build yet is refused with the code named on the first line
 tmp=$(mktemp -d)
 for t in amd64 arm64; do
@@ -62,7 +70,7 @@ for t in amd64 arm64; do
 done
 rm -rf "$tmp"
 
-# 7. the lexer is line-local: lexing the file whole or line by line is the same (S2) and the reference recognizer agrees
-python3 reference/tokencraft.py examples/*.tc tests/*.tc tests/run/*.tc tests/build/*.tc tests/link/*.tc tests/link/reject/*.tc std/*.tc > /dev/null || { say "FAIL reference recognizer"; fail=1; }
+# 8. the lexer is line-local: lexing the file whole or line by line is the same (S2) and the reference recognizer agrees
+python3 reference/tokencraft.py examples/*.tc tests/*.tc tests/run/*.tc tests/build/*.tc tests/link/*.tc tests/link/reject/*.tc tests/report/*.tc std/*.tc > /dev/null || { say "FAIL reference recognizer"; fail=1; }
 
 exit $fail
