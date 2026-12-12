@@ -477,6 +477,34 @@ A hash map from keys of one size to values of one size, kept in an arena. A map 
 - **Removed entries are cleared out** when the entries are next moved, so a map whose keys come and go stays the same size. The blocks it moved out of stay in the arena until a `reset`, like a vector's.
 - Traps: code 2 for an entry number that is out of range or removed; code 4 for a key size that is not positive, or a size that is negative or above 2^30; code 5 when the arena has no memory.
 
+### Cryptography
+
+The modules from here to the end of this section are cryptographic. They follow the rules of the rest of the library (addresses and lengths, no generics, traps 2, 4 and 5 only), and four more of their own:
+
+- **Unaudited.** They are written from the standards and tested against independent implementations, but nobody has reviewed them for side channels or misuse, and they are not ready for production use.
+- **No randomness comes from the runtime.** v0 has no entropy source, so no function here makes a key, a nonce or a salt out of nothing: a function that needs random bytes takes them as an argument, and getting them from a good source is the caller's work. Each such function says so.
+- **Failure is a value, not a trap.** A tag that does not match, a padding that does not check or a malformed key is reported in the result, and nothing is written to the output that depends on the secret. Traps are for a caller's mistake: code 4 for a negative length or a size the algorithm does not allow.
+- **Timing.** Where the algorithm allows, secret bytes never decide a branch or an address: comparisons accumulate a difference instead of stopping early, and choices between two secret values are made with arithmetic. Where a module does index a table by secret data, its comment says so. None of this has been measured, and the code generators make no promise to keep it, so no module claims to run in constant time.
+
+A context or a key schedule is memory the caller owns, of a size the module names in a `const`; a frame slot from `(stack ...)` or arena memory both serve.
+
+### `@std.sha2`
+
+SHA-256, SHA-384 and SHA-512 as FIPS 180-4 defines them. The functions below are the SHA-256 ones; `sha384` and `sha512` have the same four each, and share the context size `@std.sha2.sha512_ctx`.
+
+| Function | Signature | Behaviour |
+| --- | --- | --- |
+| `@std.sha2.sha256` | `(params %p ptr %n i64 %out ptr) (rets) (eff !raw !trap)` | Writes the digest of the `n` bytes at `p` to `out` |
+| `@std.sha2.sha256_init` | `(params %c ptr) (rets) (eff !raw)` | Starts a hash in the context at `c` |
+| `@std.sha2.sha256_update` | `(params %c ptr %p ptr %n i64) (rets) (eff !raw !trap)` | Adds the `n` bytes at `p` to the hash |
+| `@std.sha2.sha256_final` | `(params %c ptr %out ptr) (rets) (eff !raw)` | Writes the digest to `out` and clears the context |
+
+- **Sizes** are consts: a context is `sha256_ctx` (104) or `sha512_ctx` (200) bytes, aligned to 8; a digest is `sha256_len` (32), `sha384_len` (48) or `sha512_len` (64) bytes.
+- **One-shot and incremental agree:** any split of a message into `update` calls, empty ones included, gives the digest of the whole.
+- **`final` ends the hash.** The context is zero afterwards and needs `init` before it is used again.
+- No branch and no address depends on the message bytes, only on lengths.
+- Traps: code 4 for a negative length.
+
 ## The full stack
 
 tokencraft owns every layer from the command line to the bytes of the executable: no LLVM, no system assembler and no system linker. There is no IDE and no language server. The one thing kept for editors is a syntax highlighting grammar in `utils/highlight/`; it is outside the toolchain, and no command reads it. Every tool is a subcommand of one `tokencraft` command-line program, and every subcommand is stateless: it reads only the files and standard input it is given, writes only standard output and the files it is told to write, keeps no cache, daemon or config between runs, and gives the same output for the same input. Agents drive it the way they drive any shell tool. The whole project is open source under the MIT License, copyright Mirae Research, at github.com/team-mirae/tokencraft. That repository's Releases page is the official place to download the toolchain: one archive per host holding the single `tokencraft` binary, built and tested by the release workflow when a version tag is pushed. The last column flags where owning a layer has a real cost.
