@@ -169,7 +169,7 @@ textarea.mono-box:focus { border-color: var(--text); outline: none; }
     const call = tokencraftPlayground.toolchain(await WebAssembly.compile(bytes));
     session = tokencraftPlayground.session(call, examples);
     const version = await call(['version']);
-    $('stamp').innerHTML = `Running <span class="mono">${esc(version.out.trim())}</span>, ${bytes.byteLength.toLocaleString('en')} bytes of WebAssembly built from commit <a class="mono" href="https://github.com/team-mirae/tokencraft/commit/00e04cdb2d44f832035d2c8bb5ad83b4bdf05f06">00e04cd</a>. Programs get ${(tokencraftPlayground.MEM >> 20)} MiB of memory here unless <span class="mono">mem</span> says otherwise.`;
+    $('stamp').innerHTML = `Running <span class="mono">${esc(version.out.trim())}</span>, ${bytes.byteLength.toLocaleString('en')} bytes of WebAssembly built from commit <a class="mono" href="https://github.com/team-mirae/tokencraft/commit/d71df70575a825dd576a6e7b3f84bca897dec5e3">d71df70</a>. Programs get ${(tokencraftPlayground.MEM >> 20)} MiB of memory here unless <span class="mono">mem</span> says otherwise.`;
     let kept = null;
     try { kept = localStorage.getItem(KEEP); } catch (e) { /* no storage: start from the example */ }
     session.source = kept !== null && kept.trim() !== '' ? kept : examples.milestone;
