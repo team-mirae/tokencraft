@@ -29,6 +29,8 @@ const OUT_LIMIT: usize = 64 << 20;
 /// Gap between regions, so a read past the end of one never lands in the next.
 const GUARD: u64 = 64;
 pub const MAX_DEPTH: usize = 10_000;
+/// A trace names at most this many callers, the nearest first.
+pub const TRACE_MAX: usize = 16;
 
 pub struct Mem {
     regions: BTreeMap<u64, Vec<u8>>,
@@ -177,6 +179,9 @@ pub struct Machine<'a> {
     /// What the program wrote to file descriptor 1 and 2 through @rt.write.
     pub out: Vec<u8>,
     pub err: Vec<u8>,
+    /// When a run did not return: the calls that led to the instruction it stopped at, nearest
+    /// first, each the path of a call instruction, with "..." last if there were more.
+    pub trace: Vec<String>,
 }
 
 enum Step {
@@ -190,7 +195,7 @@ enum Step {
 
 impl<'a> Machine<'a> {
     pub fn new(p: &'a Program, fuel: u64) -> Machine<'a> {
-        Machine { p, mem: Mem::new(p), fuel, out: vec![], err: vec![] }
+        Machine { p, mem: Mem::new(p), fuel, out: vec![], err: vec![], trace: vec![] }
     }
 
     fn frame(&self, c: Callee, args: Vec<Val>, path: &str) -> Result<Frame, Outcome> {
@@ -215,10 +220,29 @@ impl<'a> Machine<'a> {
     }
 
     pub fn run(&mut self, c: Callee, args: Vec<Val>) -> Outcome {
-        let mut frames = match self.frame(c, args, "") {
-            Ok(f) => vec![f],
+        let mut frames = vec![];
+        let out = self.go(c, args, &mut frames);
+        if !matches!(out, Outcome::Ok(_)) && !frames.is_empty() {
+            // every frame under the top one is waiting in a call instruction
+            let callers = &frames[..frames.len() - 1];
+            self.trace = callers
+                .iter()
+                .rev()
+                .take(TRACE_MAX)
+                .map(|f| self.p.fns[f.f].blocks.as_ref().unwrap()[f.b].insts[f.pc].path.clone())
+                .collect();
+            if callers.len() > TRACE_MAX {
+                self.trace.push("...".into());
+            }
+        }
+        out
+    }
+
+    fn go(&mut self, c: Callee, args: Vec<Val>, frames: &mut Vec<Frame>) -> Outcome {
+        match self.frame(c, args, "") {
+            Ok(f) => frames.push(f),
             Err(o) => return o,
-        };
+        }
         let prog = self.p;
         loop {
             let top = frames.last_mut().unwrap();
@@ -313,7 +337,7 @@ impl<'a> Machine<'a> {
                         // the frame is gone first, as for any tail call; then it acts like a return
                         match rt_call(&mut self.mem, &mut self.out, &mut self.err, i, &args) {
                             Ok(vals) => {
-                                if let Some(vals) = give(&mut frames, prog, vals) {
+                                if let Some(vals) = give(frames, prog, vals) {
                                     return Outcome::Ok(vals);
                                 }
                             }
@@ -331,7 +355,7 @@ impl<'a> Machine<'a> {
                     for s in old.stack {
                         self.mem.free(s);
                     }
-                    if let Some(vals) = give(&mut frames, prog, vals) {
+                    if let Some(vals) = give(frames, prog, vals) {
                         return Outcome::Ok(vals);
                     }
                 }

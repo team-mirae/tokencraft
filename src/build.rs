@@ -69,13 +69,27 @@ pub enum Fix {
     B19,
     /// AArch64: an adrp at the fixup and the add of the low 12 bits right after it.
     Adrp,
+    /// A 64-bit absolute address, in the table of call sites.
+    Abs64,
 }
 
 pub enum Line {
     Label(usize),
     Note(String),
-    Ins { at: usize, len: usize, text: String },
-    Bytes { at: usize, len: usize },
+    Ins {
+        at: usize,
+        len: usize,
+        text: String,
+    },
+    Bytes {
+        at: usize,
+        len: usize,
+    },
+    /// 8-byte words, `len` bytes of them.
+    Words {
+        at: usize,
+        len: usize,
+    },
 }
 
 /// Machine code under construction. A label is an absolute address, so code and data share one kind.
@@ -99,6 +113,10 @@ impl Asm {
     pub fn bind(&mut self, l: usize) {
         self.addrs[l] = Some(self.here());
         self.lines.push(Line::Label(l));
+    }
+    /// Places a label here without a line of its own in the listing.
+    pub fn mark(&mut self, l: usize) {
+        self.addrs[l] = Some(self.here());
     }
     pub fn note(&mut self, s: impl Into<String>) {
         self.lines.push(Line::Note(s.into()));
@@ -134,6 +152,7 @@ impl Asm {
                     let w = self.word(at) | if bits == 26 { field } else { field << 5 };
                     self.code[at..at + 4].copy_from_slice(&w.to_le_bytes());
                 }
+                Fix::Abs64 => self.code[at..at + 8].copy_from_slice(&(to as u64).to_le_bytes()),
                 Fix::Adrp => {
                     let d = (to >> 12) - (pc >> 12);
                     if !(-(1 << 20)..1 << 20).contains(&d) {
@@ -164,8 +183,14 @@ pub struct Unit<'a> {
     pub rt_labels: Vec<usize>,
     pub data_labels: Vec<usize>,
     pub trap: usize,
-    /// Read-only bytes placed after the code: the line each trap prints.
+    /// Read-only bytes placed after the code: what a trap prints.
     pub strings: Vec<(usize, Vec<u8>)>,
+    /// Every call: the label of the address it returns to, and its path as the trap handler
+    /// prints it. The handler finds a caller by looking a return address up here.
+    pub sites: Vec<(usize, usize, usize)>,
+    /// The table of call sites, and the fixed pieces of a trap line: " (from", " ...", ")", ")\n".
+    pub table: usize,
+    pub pieces: [usize; 4],
 }
 
 impl<'a> Unit<'a> {
@@ -176,13 +201,22 @@ impl<'a> Unit<'a> {
             Callee::Ext(_) => unreachable!("build rejects externs before code generation"),
         }
     }
-    /// The line a trap prints on standard error, exactly as `tokencraft run` prints it.
+    /// The start of the line a trap prints on standard error, exactly as `tokencraft run` prints
+    /// it. The handler adds the calls that led there and closes the line.
     pub fn trap_line(&mut self, code: i128, msg: &[u8], path: &str) -> (usize, usize) {
-        let text = format!("(trap {} {} (at {}))\n", code, quote(msg), path).into_bytes();
+        let text = format!("(trap {} {} (at {})", code, quote(msg), path).into_bytes();
         let l = self.a.label(format!(".trap_line_{}", self.strings.len()));
         let n = text.len();
         self.strings.push((l, text));
         (l, n)
+    }
+    /// Records the call at `path`: the label to place right after the call instruction.
+    pub fn site(&mut self, path: &str) -> usize {
+        let text = format!(" {}", path).into_bytes();
+        let (l, s) = (self.a.label(".return"), self.a.label(format!(".site_{}", self.sites.len())));
+        self.sites.push((l, s, text.len()));
+        self.strings.push((s, text));
+        l
     }
 }
 
@@ -290,12 +324,48 @@ pub fn build(p: &Program, root: usize, target: Target) -> Result<Built, BuildErr
     let rt_labels = p.rt.iter().map(|(n, _)| a.label(n.clone())).collect();
     let data_labels: Vec<usize> = p.data.iter().map(|d| a.label(d.name.clone())).collect();
     let trap = a.label("tokencraft_rt_trap");
-    let mut u = Unit { p, reach, rt_reach, a, start, entry, fn_labels, rt_labels, data_labels, trap, strings: vec![] };
+    let table = a.label("tokencraft_rt_sites");
+    let mut strings = vec![];
+    let pieces = [" (from", " ...", ")", ")\n"].map(|t| {
+        let l = a.label(format!(".piece_{}", strings.len()));
+        strings.push((l, t.as_bytes().to_vec()));
+        l
+    });
+    let sites = vec![];
+    let mut u = Unit {
+        p,
+        reach,
+        rt_reach,
+        a,
+        start,
+        entry,
+        fn_labels,
+        rt_labels,
+        data_labels,
+        trap,
+        strings,
+        sites,
+        table,
+        pieces,
+    };
     match target {
         Target::Amd64 => crate::x64::emit(&mut u)?,
         Target::Arm64 => crate::a64::emit(&mut u)?,
     }
-    let Unit { mut a, strings, data_labels, .. } = u;
+    let Unit { mut a, strings, data_labels, sites, .. } = u;
+    // the table of call sites: the address a call returns to, its path, the path's length; then 0
+    a.bind(table);
+    a.note("one row per call: the address it returns to, then its path and the path's length");
+    let rows = a.code.len();
+    for (l, s, n) in &sites {
+        let at = a.code.len();
+        a.code.extend_from_slice(&[0; 16]);
+        a.code.extend_from_slice(&(*n as u64).to_le_bytes());
+        a.fix(at, *l, Fix::Abs64);
+        a.fix(at + 8, *s, Fix::Abs64);
+    }
+    a.code.extend_from_slice(&[0; 8]);
+    a.lines.push(Line::Words { at: rows, len: a.code.len() - rows });
     for (l, bytes) in &strings {
         a.bind(*l);
         a.lines.push(Line::Bytes { at: a.code.len(), len: bytes.len() });
@@ -369,6 +439,12 @@ fn listing(a: &Asm, p: &Program, data_labels: &[usize], target: Target, module: 
             Line::Bytes { at, len } => {
                 let addr = BASE + TEXT_OFF + *at as u64;
                 s.push_str(&format!("  {:x}  (bytes {})\n", addr, quote(&a.code[*at..at + len])));
+            }
+            Line::Words { at, len } => {
+                for k in (*at..at + len).step_by(8) {
+                    let w = u64::from_le_bytes(a.code[k..k + 8].try_into().unwrap());
+                    s.push_str(&format!("  {:x}  (word {:#x})\n", BASE + TEXT_OFF + k as u64, w));
+                }
             }
         }
     }

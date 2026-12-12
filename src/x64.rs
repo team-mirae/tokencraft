@@ -11,12 +11,14 @@ use crate::syntax::{FnTy, Ty};
 const RAX: u8 = 0;
 const RCX: u8 = 1;
 const RDX: u8 = 2;
+const RBX: u8 = 3;
 const RSP: u8 = 4;
 const RBP: u8 = 5;
 const RSI: u8 = 6;
 const RDI: u8 = 7;
 const R8: u8 = 8;
 const R9: u8 = 9;
+const R10: u8 = 10;
 const R11: u8 = 11;
 /// Integer arguments, then integer results: the C registers first, then scratch registers.
 const ARG: [u8; 6] = [RDI, RSI, RDX, RCX, R8, R9];
@@ -412,12 +414,68 @@ impl<'a, 'b> X<'a, 'b> {
     fn rt_trap(&mut self) {
         let trap = self.u.trap;
         self.u.a.bind(trap);
-        self.u.a.note("rsi = the trap line, rdx = its length: write it to standard error, exit with status 70");
-        self.mov_ri(RDI, 2);
-        self.mov_ri(RAX, 1);
-        self.raw(&[0x0F, 0x05], "syscall");
+        self.u.a.note("rsi = the start of the trap line, rdx = its length, rbp = the frame that trapped");
+        self.write_err();
+        // walk the frames: each holds its caller's frame at 0 and the address it returns to at 8;
+        // rbx is the frame, r9 counts the callers printed, r10 walks the table of call sites
+        let a = &mut self.u.a;
+        let (frame, scan, found, named) =
+            (a.label(".Lframe"), a.label(".Lscan"), a.label(".Lfound"), a.label(".Lnamed"));
+        let (more, end, close, last) = (a.label(".Lmore"), a.label(".Lend"), a.label(".Lclose"), a.label(".Llast"));
+        let (table, pieces) = (self.u.table, self.u.pieces);
+        self.mov_rr(RBX, RBP);
+        self.mov_ri(R9, 0);
+        self.u.a.bind(frame);
+        self.ld(RAX, RBX, 8);
+        self.lea(R10, table);
+        self.u.a.bind(scan);
+        self.ld(RCX, R10, 0);
+        self.alu("test", RCX, RCX);
+        self.jcc(E, end);
+        self.alu("cmp", RCX, RAX);
+        self.jcc(E, found);
+        self.alu_i("add", true, R10, 24);
+        self.jmp(scan);
+        self.u.a.bind(found);
+        self.alu("test", R9, R9);
+        self.jcc(NE, named);
+        self.lea(RSI, pieces[0]);
+        self.mov_ri(RDX, 6);
+        self.write_err();
+        self.u.a.bind(named);
+        self.alu_i("cmp", true, R9, 16);
+        self.jcc(E, more);
+        self.ld(RSI, R10, 8);
+        self.ld(RDX, R10, 16);
+        self.write_err();
+        self.alu_i("add", true, R9, 1);
+        self.ld(RBX, RBX, 0);
+        self.jmp(frame);
+        self.u.a.bind(more);
+        self.lea(RSI, pieces[1]);
+        self.mov_ri(RDX, 4);
+        self.write_err();
+        self.jmp(close);
+        self.u.a.bind(end);
+        self.alu("test", R9, R9);
+        self.jcc(E, last);
+        self.u.a.bind(close);
+        self.lea(RSI, pieces[2]);
+        self.mov_ri(RDX, 1);
+        self.write_err();
+        self.u.a.bind(last);
+        self.lea(RSI, pieces[3]);
+        self.mov_ri(RDX, 2);
+        self.write_err();
         self.mov_ri(RDI, 70);
         self.mov_ri(RAX, 231);
+        self.raw(&[0x0F, 0x05], "syscall");
+    }
+
+    /// write(2, rsi, rdx). The system call keeps every register but rax, rcx and r11.
+    fn write_err(&mut self) {
+        self.mov_ri(RDI, 2);
+        self.mov_ri(RAX, 1);
         self.raw(&[0x0F, 0x05], "syscall");
     }
 
@@ -549,6 +607,8 @@ impl<'a, 'b> X<'a, 'b> {
             Some(l) => self.call_l(l),
             None => self.raw(&[0x41, 0xFF, 0xD3], "call r11"),
         }
+        let back = self.u.site(&inst.path);
+        self.u.a.mark(back);
         if !on_stack.is_empty() {
             self.alu_i("add", true, RSP, 8 * (on_stack.len() + pad) as i32);
         }

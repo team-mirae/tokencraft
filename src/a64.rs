@@ -370,13 +370,71 @@ impl<'a, 'b> A<'a, 'b> {
     fn rt_trap(&mut self) {
         let trap = self.u.trap;
         self.u.a.bind(trap);
-        self.u.a.note("x1 = the trap line, x2 = its length: write it to standard error, exit with status 70");
-        self.mov_i(0, 2);
-        self.mov_i(8, 64);
-        self.svc();
+        self.u.a.note("x1 = the start of the trap line, x2 = its length, x29 = the frame that trapped");
+        self.write_err();
+        // walk the frames: each holds its caller's frame at 0 and the address it returns to at 8;
+        // x19 is the frame, x20 counts the callers printed, x21 walks the table of call sites
+        let a = &mut self.u.a;
+        let (frame, scan, found, named) =
+            (a.label(".Lframe"), a.label(".Lscan"), a.label(".Lfound"), a.label(".Lnamed"));
+        let (more, end, close, last) = (a.label(".Lmore"), a.label(".Lend"), a.label(".Lclose"), a.label(".Llast"));
+        let (table, pieces) = (self.u.table, self.u.pieces);
+        self.mov_rr(19, FP);
+        self.mov_i(20, 0);
+        self.u.a.bind(frame);
+        self.ldr_at(X9, 19, 8);
+        self.adr(21, table);
+        self.u.a.bind(scan);
+        self.ldr_at(X10, 21, 0);
+        self.cbz(X10, end);
+        self.cmp(X10, X9);
+        self.bcc(EQ, found);
+        self.addsub_i(false, 21, 21, 24);
+        self.b(scan);
+        self.u.a.bind(found);
+        self.cbnz(20, named);
+        self.adr(1, pieces[0]);
+        self.mov_i(2, 6);
+        self.write_err();
+        self.u.a.bind(named);
+        self.cmp_i(20, 16);
+        self.bcc(EQ, more);
+        self.ldr_at(1, 21, 8);
+        self.ldr_at(2, 21, 16);
+        self.write_err();
+        self.addsub_i(false, 20, 20, 1);
+        self.ldr_at(19, 19, 0);
+        self.b(frame);
+        self.u.a.bind(more);
+        self.adr(1, pieces[1]);
+        self.mov_i(2, 4);
+        self.write_err();
+        self.b(close);
+        self.u.a.bind(end);
+        self.cbz(20, last);
+        self.u.a.bind(close);
+        self.adr(1, pieces[2]);
+        self.mov_i(2, 1);
+        self.write_err();
+        self.u.a.bind(last);
+        self.adr(1, pieces[3]);
+        self.mov_i(2, 2);
+        self.write_err();
         self.mov_i(0, 70);
         self.mov_i(8, 94);
         self.svc();
+    }
+
+    /// write(2, x1, x2). The system call keeps every register but x0.
+    fn write_err(&mut self) {
+        self.mov_i(0, 2);
+        self.mov_i(8, 64);
+        self.svc();
+    }
+
+    /// ldr xt, [xn, #off], for an offset that is a multiple of 8.
+    fn ldr_at(&mut self, t: u8, n: u8, off: u32) {
+        self.w(0xF940_0000 | (off / 8) << 10 | (n as u32) << 5 | t as u32, format!("ldr x{}, [x{}, #{}]", t, n, off));
     }
 
     fn epilogue(&mut self) {
@@ -522,6 +580,8 @@ impl<'a, 'b> A<'a, 'b> {
             Some(l) => self.bl(l),
             None => self.w(0xD63F_0220, "blr x17".into()),
         }
+        let back = self.u.site(&inst.path);
+        self.u.a.mark(back);
         if room > 0 {
             self.addsub_i(false, SP, SP, room as u32);
         }

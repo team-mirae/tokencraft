@@ -127,6 +127,16 @@ fn fmt_val(v: Val, t: &Ty, p: &Program, m: usize) -> String {
     }
 }
 
+/// Where a run stopped: the path of the instruction, then the calls that led there if any.
+fn at(path: &str, trace: &[String]) -> String {
+    let p = if path.is_empty() { "@" } else { path };
+    if trace.is_empty() {
+        format!("(at {})", p)
+    } else {
+        format!("(at {}) (from {})", p, trace.join(" "))
+    }
+}
+
 fn form(k: &str, body: &str) -> String {
     if body.is_empty() {
         format!("({})", k)
@@ -329,16 +339,16 @@ fn cmd_test(files: &[String], fuel: u64) -> i32 {
                     (false, vs.iter().zip(&ft.rets).map(|(v, t)| fmt_val(*v, t, p, mi)).collect::<Vec<_>>().join(" "))
                 }
                 (Outcome::Trap { code, msg, path }, Expect::Trap(w), _) => {
-                    (code == w, format!("(trap {} {} (at {}))", code, quote(msg), path))
+                    (code == w, format!("(trap {} {} {})", code, quote(msg), at(path, &mach.trace)))
                 }
                 (Outcome::Trap { code, msg, path }, _, _) => {
-                    (false, format!("(trap {} {} (at {}))", code, quote(msg), path))
+                    (false, format!("(trap {} {} {})", code, quote(msg), at(path, &mach.trace)))
                 }
                 (Outcome::Ub { msg, path }, _, _) => {
-                    (false, format!("(undefined {} (at {}))", quote(msg.as_bytes()), path))
+                    (false, format!("(undefined {} {})", quote(msg.as_bytes()), at(path, &mach.trace)))
                 }
                 (Outcome::Limit { msg, path }, _, _) => {
-                    (false, format!("(limit {} (at {}))", quote(msg.as_bytes()), path))
+                    (false, format!("(limit {} {})", quote(msg.as_bytes()), at(path, &mach.trace)))
                 }
                 (Outcome::Unsupported { msg, path }, _, _) => {
                     println!(
@@ -405,26 +415,26 @@ fn cmd_run(files: &[String], fuel: u64) -> i32 {
     if wrote.is_err() {
         return 3;
     }
-    let at = |path: &str| if path.is_empty() { "@".to_string() } else { path.to_string() };
+    let trace = mach.trace.clone();
     match out {
         Outcome::Ok(vs) => match vs.as_slice() {
             [Val::I(x)] => (*x & 0xff) as i32,
             _ => unreachable!(),
         },
         Outcome::Trap { code, msg, path } => {
-            eprintln!("(trap {} {} (at {}))", code, quote(&msg), path);
+            eprintln!("(trap {} {} {})", code, quote(&msg), at(&path, &trace));
             70
         }
         Outcome::Ub { msg, path } => {
-            eprintln!("(undefined {} (at {}))", quote(msg.as_bytes()), at(&path));
+            eprintln!("(undefined {} {})", quote(msg.as_bytes()), at(&path, &trace));
             3
         }
         Outcome::Limit { msg, path } => {
-            eprintln!("(limit {} (at {}))", quote(msg.as_bytes()), at(&path));
+            eprintln!("(limit {} {})", quote(msg.as_bytes()), at(&path, &trace));
             3
         }
         Outcome::Unsupported { msg, path } => {
-            eprintln!("(unsupported {} (at {}))", quote(msg.as_bytes()), at(&path));
+            eprintln!("(unsupported {} {})", quote(msg.as_bytes()), at(&path, &trace));
             3
         }
     }
