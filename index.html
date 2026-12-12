@@ -1,0 +1,822 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tokencraft</title>
+<meta name="description" content="tokencraft, an agent-first programming language from Mirae Research: one program compiled to x86-64 and AArch64 by its own toolchain.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+:root {
+  --bg: #ffffff; --surface: #f6f4f4; --border: #e2dcdc; --text: #000000;
+  --muted: #5c5757; --accent: #9f0000; --accent-soft: #f5e3e3;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #000000; --surface: #121010; --border: #2b2525; --text: #ffffff;
+    --muted: #a59f9f; --accent: #e04a4a; --accent-soft: #2a0a0a;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #000000; --surface: #121010; --border: #2b2525; --text: #ffffff;
+  --muted: #a59f9f; --accent: #e04a4a; --accent-soft: #2a0a0a;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+}
+main, header, footer { max-width: 1120px; margin: 0 auto; padding: 0 16px; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 28px; padding-bottom: 28px; }
+header img { display: block; height: 34px; width: auto; }
+header nav a { margin-left: 20px; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1 { font-size: clamp(30px, 5.2vw, 52px); line-height: 1.08; letter-spacing: -0.02em; margin: 40px 0 20px; max-width: 16em; }
+h1 em { font-style: normal; color: var(--accent); }
+h2 { font-size: 22px; letter-spacing: -0.01em; margin: 64px 0 6px; padding-top: 20px; border-top: 2px solid var(--text); }
+.lede { font-size: 19px; max-width: 44em; margin: 0 0 12px; }
+.note { color: var(--muted); max-width: 52em; margin: 0 0 20px; }
+.stamp { color: var(--muted); font-size: 14px; margin: 20px 0 0; }
+code, pre, .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+code { font-size: 0.92em; }
+pre {
+  margin: 0; padding: 14px 16px; background: var(--surface); border: 1px solid var(--border);
+  font-size: 12.5px; line-height: 1.5; overflow: auto; tab-size: 2;
+}
+pre.tall { max-height: 620px; }
+pre .c { color: var(--muted); }
+pre .k { font-weight: 700; }
+pre .a { color: var(--muted); }
+pre .h { color: var(--muted); }
+pre .l { font-weight: 700; color: var(--accent); }
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.pane h3 { font-size: 15px; margin: 0 0 8px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.pane h3 span { font-weight: 400; color: var(--muted); font-size: 13px; }
+table { width: 100%; border-collapse: collapse; font-size: 15px; }
+th, td { text-align: left; vertical-align: top; padding: 10px 12px 10px 0; border-bottom: 1px solid var(--border); }
+thead th { border-bottom: 2px solid var(--text); font-size: 15px; }
+tbody th { font-weight: 400; color: var(--muted); width: 9.5em; }
+td.mono, td .mono { font-size: 12.5px; word-break: break-all; }
+.num { font-variant-numeric: tabular-nums; }
+.yes { color: var(--accent); font-weight: 700; }
+.scroll { overflow-x: auto; }
+footer { color: var(--muted); font-size: 14px; padding-top: 28px; padding-bottom: 48px; margin-top: 72px; border-top: 1px solid var(--border); }
+@media (max-width: 760px) {
+  .two { grid-template-columns: minmax(0, 1fr); }
+  header nav a { margin-left: 14px; }
+  h2 { margin-top: 48px; }
+  tbody th { width: 6.5em; }
+}
+</style>
+</head>
+<body>
+<header>
+  <a href="https://github.com/team-mirae/tokencraft" aria-label="tokencraft">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="tokencraft-white.svg">
+      <img src="tokencraft.svg" alt="tokencraft: for agents, by agents">
+    </picture>
+  </a>
+  <nav>
+    <a href="https://github.com/team-mirae/tokencraft/blob/main/docs/spec.md">Spec</a>
+    <a href="https://github.com/team-mirae/tokencraft">GitHub</a>
+  </nav>
+</header>
+<main>
+  <h1>One program, compiled for two machines by <em>its own toolchain</em>.</h1>
+  <p class="lede">tokencraft is an agent-first programming language from Mirae Research. Agents write it, read it and patch it, and it owns its stack from the command line to the bytes of the executable.</p>
+  <p class="note">This page shows the first milestone. One Core program, <code>examples/milestone.tc</code>, is compiled to x86-64 and to AArch64 by tokencraft&rsquo;s own code generators, instruction encoders and ELF writer, with no LLVM, no assembler, no linker and no libc. Each binary then runs on a machine of its own architecture and must print exactly what the reference interpreter prints.</p>
+  <p class="stamp">Everything below was produced by continuous integration at commit <a class="mono" href="https://github.com/team-mirae/tokencraft/commit/86ff0a06d10cf1bba870d6c98b5a678ec06fb1bc">86ff0a0</a> (<a href="https://github.com/team-mirae/tokencraft/actions/runs/48975006442">run</a>). The page only displays it.</p>
+
+  <h2>The binaries</h2>
+  <p class="note">Both are static Linux executables that make raw system calls. Each was built twice, once on an amd64 machine and once on an arm64 machine, and the two builds are the same bytes.</p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th></th><th>amd64 <span class="note">(x86-64)</span></th><th>arm64 <span class="note">(AArch64)</span></th></tr></thead>
+    <tbody>
+      <tr><th>Download</th><td><a href="milestone-amd64" download>milestone-amd64</a></td><td><a href="milestone-arm64" download>milestone-arm64</a></td></tr>
+      <tr><th>Size</th><td class="num">1,213 bytes</td><td class="num">1,229 bytes</td></tr>
+      <tr><th>SHA-256</th><td class="mono">52e4a1df225a516dc24a1b63658d4a2925cabec7fb03b1c3e747e38c8697d558</td><td class="mono">9f0ddd033fe2df03f3d888a9caf1c1c262260c1ec3eacb504043d705c74deb06</td></tr>
+      <tr><th>Same bytes from both build machines</th><td class="yes">yes</td><td class="yes">yes</td></tr>
+      <tr><th>Ran on</th><td>ubuntu-24.04</td><td>ubuntu-24.04-arm</td></tr>
+      <tr><th>Exit status</th><td class="num">0</td><td class="num">0</td></tr>
+      <tr><th>Output equals the interpreter&rsquo;s</th><td class="yes">yes</td><td class="yes">yes</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h2>The source</h2>
+  <p class="note">Core is typed SSA with block parameters: every block names all it uses in its own <code>in</code> list, every name carries a sigil, and each function declares its effects. The <code>example</code> items are run as tests. <a href="milestone.tc">milestone.tc</a>, 83 lines.</p>
+  <pre class="tall"><span class="c">;; the first milestone program: prints n! for n from 1 to the number in @last</span>
+<span class="k">(module</span> @demo.milestone
+  (lang 0)
+  <span class="k">(data</span> @last 8 (word i64 20))
+  <span class="k">(data</span> @bang 1 (bytes &quot;! = &quot;))
+  <span class="k">(data</span> @newline 1 (bytes &quot;\n&quot;))
+  <span class="k">(fn</span> @fact (params %n i64) (rets i64) (eff)
+    (doc &quot;n factorial, wrapping modulo 2^64. Exact up to n = 20.&quot;)
+    <span class="k">(block</span> ^entry (in %n i64)
+      (br ^loop %n 1)
+    )
+    <span class="k">(block</span> ^loop (in %n i64 %acc i64)
+      (let %done (le_u i64 %n 1))
+      (cbr %done (to ^exit %acc) (to ^step %n %acc))
+    )
+    <span class="k">(block</span> ^step (in %n i64 %acc i64)
+      (let %acc2 (mul i64 %acc %n))
+      (let %n2 (sub i64 %n 1))
+      (br ^loop %n2 %acc2)
+    )
+    <span class="k">(block</span> ^exit (in %r i64)
+      (ret %r)
+    )
+  )
+  <span class="k">(fn</span> @put_u64 (params %x i64) (rets) (eff !io !raw !trap)
+    (doc &quot;Write x to standard output as an unsigned decimal number.&quot;)
+    <span class="k">(block</span> ^entry (in %x i64)
+<span class="c">      ;; 2^64 - 1 has 20 digits; the digits are stored from the end of the buffer backwards</span>
+      (let %buf (stack 24 1))
+      (let %end (ptradd %buf 24))
+      (br ^digit %x %end %end)
+    )
+    <span class="k">(block</span> ^digit (in %x i64 %p ptr %end ptr)
+      (let %q (div_u i64 %x 10))
+      (let %r (rem_u i64 %x 10))
+      (let %c (add i64 %r 48))
+      (let %b (trunc i64 i8 %c))
+      (let %p2 (ptradd %p -1))
+      (do (store i8 %p2 %b))
+      (let %more (ne i64 %q 0))
+      (cbr %more (to ^digit %q %p2 %end) (to ^emit %p2 %end))
+    )
+    <span class="k">(block</span> ^emit (in %p ptr %end ptr)
+      (let %a (ptrtoint %p))
+      (let %z (ptrtoint %end))
+      (let %n (sub i64 %z %a))
+      (do (call @rt.write 1 %p %n))
+      (ret)
+    )
+  )
+  <span class="k">(fn</span> @main (params) (rets i32) (eff !io !raw !trap)
+    <span class="k">(block</span> ^entry (in)
+      (let %lp (addr @last))
+      (let %last (load i64 %lp))
+      (br ^line 1 %last)
+    )
+    <span class="k">(block</span> ^line (in %n i64 %last i64)
+      (let %over (gt_u i64 %n %last))
+      (cbr %over (to ^done) (to ^print %n %last))
+    )
+    <span class="k">(block</span> ^print (in %n i64 %last i64)
+      (let %f (call @fact %n))
+      (do (call @put_u64 %n))
+      (let %bang (addr @bang))
+      (do (call @rt.write 1 %bang 4))
+      (do (call @put_u64 %f))
+      (let %nl (addr @newline))
+      (do (call @rt.write 1 %nl 1))
+      (let %n2 (add i64 %n 1))
+      (br ^line %n2 %last)
+    )
+    <span class="k">(block</span> ^done (in)
+      (ret 0)
+    )
+  )
+  <span class="k">(example</span> @fact (args 0) (expect 1))
+  <span class="k">(example</span> @fact (args 5) (expect 120))
+  <span class="k">(example</span> @fact (args 20) (expect 2432902008176640000))
+  <span class="k">(example</span> @put_u64 (args 0) (expect) (stdout &quot;0&quot;))
+  <span class="k">(example</span> @put_u64 (args 1234567890) (expect) (stdout &quot;1234567890&quot;))
+  <span class="k">(example</span> @put_u64 (args -1) (expect) (stdout &quot;18446744073709551615&quot;))
+  <span class="k">(example</span> @main (args) (expect 0) (stdout &quot;1! = 1\n2! = 2\n3! = 6\n4! = 24\n5! = 120\n6! = 720\n7! = 5040\n8! = 40320\n9! = 362880\n10! = 3628800\n11! = 39916800\n12! = 479001600\n13! = 6227020800\n14! = 87178291200\n15! = 1307674368000\n16! = 20922789888000\n17! = 355687428096000\n18! = 6402373705728000\n19! = 121645100408832000\n20! = 2432902008176640000\n&quot;))
+)</pre>
+
+  <h2>The machine code</h2>
+  <p class="note">The listing tokencraft writes beside each binary: address, bytes, instruction, and above each group the path of the Core instruction it came from. Every value lives in a frame slot for now; register allocation and an optimiser come later.</p>
+  <div class="two">
+    <div class="pane"><h3>amd64 <span>286 lines &middot; <a href="milestone-amd64.s">milestone-amd64.s</a></span></h3><pre class="tall"><span class="c">;; tokencraft build (target amd64) (module @demo.milestone)</span>
+<span class="l">_start:</span>
+<span class="c">  ;; the process starts here: call @main, then exit with its result</span>
+  <span class="a">400100</span>  <span class="h">e8 da 01 00 00</span>                  call demo.milestone.main
+  <span class="a">400105</span>  <span class="h">89 c7</span>                           mov edi, eax
+  <span class="a">400107</span>  <span class="h">b8 e7 00 00 00</span>                  mov eax, 231
+  <span class="a">40010c</span>  <span class="h">0f 05</span>                           syscall
+<span class="l">demo.milestone.fact:</span>
+  <span class="a">40010e</span>  <span class="h">55</span>                              push rbp
+  <span class="a">40010f</span>  <span class="h">48 89 e5</span>                        mov rbp, rsp
+  <span class="a">400112</span>  <span class="h">48 83 ec 20</span>                     sub rsp, 32
+  <span class="a">400116</span>  <span class="h">48 89 f8</span>                        mov rax, rdi
+  <span class="a">400119</span>  <span class="h">48 89 45 f8</span>                     mov [rbp-8], rax
+<span class="l">.Lentry:</span>
+<span class="c">  ;; @demo.milestone/@fact/^entry/0</span>
+  <span class="a">40011d</span>  <span class="h">b8 01 00 00 00</span>                  mov eax, 1
+  <span class="a">400122</span>  <span class="h">48 89 45 f0</span>                     mov [rbp-16], rax
+<span class="l">.Lloop:</span>
+<span class="c">  ;; @demo.milestone/@fact/^loop/0</span>
+  <span class="a">400126</span>  <span class="h">48 8b 45 f8</span>                     mov rax, [rbp-8]
+  <span class="a">40012a</span>  <span class="h">b9 01 00 00 00</span>                  mov ecx, 1
+  <span class="a">40012f</span>  <span class="h">48 39 c8</span>                        cmp rax, rcx
+  <span class="a">400132</span>  <span class="h">0f 96 c0</span>                        setbe al
+  <span class="a">400135</span>  <span class="h">0f b6 c0</span>                        movzx eax, al
+  <span class="a">400138</span>  <span class="h">48 89 45 e8</span>                     mov [rbp-24], rax
+<span class="c">  ;; @demo.milestone/@fact/^loop/1</span>
+  <span class="a">40013c</span>  <span class="h">48 8b 45 e8</span>                     mov rax, [rbp-24]
+  <span class="a">400140</span>  <span class="h">48 85 c0</span>                        test rax, rax
+  <span class="a">400143</span>  <span class="h">0f 84 0d 00 00 00</span>               je .Lelse
+  <span class="a">400149</span>  <span class="h">48 8b 45 f0</span>                     mov rax, [rbp-16]
+  <span class="a">40014d</span>  <span class="h">48 89 45 f8</span>                     mov [rbp-8], rax
+  <span class="a">400151</span>  <span class="h">e9 35 00 00 00</span>                  jmp .Lexit
+<span class="l">.Lelse:</span>
+<span class="l">.Lstep:</span>
+<span class="c">  ;; @demo.milestone/@fact/^step/0</span>
+  <span class="a">400156</span>  <span class="h">48 8b 45 f0</span>                     mov rax, [rbp-16]
+  <span class="a">40015a</span>  <span class="h">48 8b 4d f8</span>                     mov rcx, [rbp-8]
+  <span class="a">40015e</span>  <span class="h">48 0f af c1</span>                     imul rax, rcx
+  <span class="a">400162</span>  <span class="h">48 89 45 e8</span>                     mov [rbp-24], rax
+<span class="c">  ;; @demo.milestone/@fact/^step/1</span>
+  <span class="a">400166</span>  <span class="h">48 8b 45 f8</span>                     mov rax, [rbp-8]
+  <span class="a">40016a</span>  <span class="h">b9 01 00 00 00</span>                  mov ecx, 1
+  <span class="a">40016f</span>  <span class="h">48 29 c8</span>                        sub rax, rcx
+  <span class="a">400172</span>  <span class="h">48 89 45 e0</span>                     mov [rbp-32], rax
+<span class="c">  ;; @demo.milestone/@fact/^step/2</span>
+  <span class="a">400176</span>  <span class="h">48 8b 45 e0</span>                     mov rax, [rbp-32]
+  <span class="a">40017a</span>  <span class="h">48 89 45 f8</span>                     mov [rbp-8], rax
+  <span class="a">40017e</span>  <span class="h">48 8b 45 e8</span>                     mov rax, [rbp-24]
+  <span class="a">400182</span>  <span class="h">48 89 45 f0</span>                     mov [rbp-16], rax
+  <span class="a">400186</span>  <span class="h">e9 9b ff ff ff</span>                  jmp .Lloop
+<span class="l">.Lexit:</span>
+<span class="c">  ;; @demo.milestone/@fact/^exit/0</span>
+  <span class="a">40018b</span>  <span class="h">48 8b 45 f8</span>                     mov rax, [rbp-8]
+  <span class="a">40018f</span>  <span class="h">48 89 ec</span>                        mov rsp, rbp
+  <span class="a">400192</span>  <span class="h">5d</span>                              pop rbp
+  <span class="a">400193</span>  <span class="h">c3</span>                              ret
+<span class="l">demo.milestone.put_u64:</span>
+  <span class="a">400194</span>  <span class="h">55</span>                              push rbp
+  <span class="a">400195</span>  <span class="h">48 89 e5</span>                        mov rbp, rsp
+  <span class="a">400198</span>  <span class="h">48 83 ec 50</span>                     sub rsp, 80
+  <span class="a">40019c</span>  <span class="h">48 89 f8</span>                        mov rax, rdi
+  <span class="a">40019f</span>  <span class="h">48 89 45 f8</span>                     mov [rbp-8], rax
+<span class="l">.Lentry:</span>
+<span class="c">  ;; @demo.milestone/@put_u64/^entry/0</span>
+  <span class="a">4001a3</span>  <span class="h">48 83 ec 20</span>                     sub rsp, 32
+  <span class="a">4001a7</span>  <span class="h">48 89 e7</span>                        mov rdi, rsp
+  <span class="a">4001aa</span>  <span class="h">31 c0</span>                           xor eax, eax
+  <span class="a">4001ac</span>  <span class="h">b9 20 00 00 00</span>                  mov ecx, 32
+  <span class="a">4001b1</span>  <span class="h">f3 aa</span>                           rep stosb
+  <span class="a">4001b3</span>  <span class="h">48 89 65 f0</span>                     mov [rbp-16], rsp
+<span class="c">  ;; @demo.milestone/@put_u64/^entry/1</span>
+  <span class="a">4001b7</span>  <span class="h">48 8b 45 f0</span>                     mov rax, [rbp-16]
+  <span class="a">4001bb</span>  <span class="h">b9 18 00 00 00</span>                  mov ecx, 24
+  <span class="a">4001c0</span>  <span class="h">48 01 c8</span>                        add rax, rcx
+  <span class="a">4001c3</span>  <span class="h">48 89 45 e8</span>                     mov [rbp-24], rax
+<span class="c">  ;; @demo.milestone/@put_u64/^entry/2</span>
+  <span class="a">4001c7</span>  <span class="h">48 8b 45 e8</span>                     mov rax, [rbp-24]
+  <span class="a">4001cb</span>  <span class="h">48 89 45 f0</span>                     mov [rbp-16], rax
+<span class="l">.Ldigit:</span>
+<span class="c">  ;; @demo.milestone/@put_u64/^digit/0</span>
+  <span class="a">4001cf</span>  <span class="h">48 8b 45 f8</span>                     mov rax, [rbp-8]
+  <span class="a">4001d3</span>  <span class="h">b9 0a 00 00 00</span>                  mov ecx, 10
+  <span class="a">4001d8</span>  <span class="h">48 85 c9</span>                        test rcx, rcx
+  <span class="a">4001db</span>  <span class="h">0f 84 dc 00 00 00</span>               je .Ltrap
+  <span class="a">4001e1</span>  <span class="h">31 d2</span>                           xor edx, edx
+  <span class="a">4001e3</span>  <span class="h">48 f7 f1</span>                        div rcx
+  <span class="a">4001e6</span>  <span class="h">48 89 45 e0</span>                     mov [rbp-32], rax
+<span class="c">  ;; @demo.milestone/@put_u64/^digit/1</span>
+  <span class="a">4001ea</span>  <span class="h">48 8b 45 f8</span>                     mov rax, [rbp-8]
+  <span class="a">4001ee</span>  <span class="h">b9 0a 00 00 00</span>                  mov ecx, 10
+  <span class="a">4001f3</span>  <span class="h">48 85 c9</span>                        test rcx, rcx
+  <span class="a">4001f6</span>  <span class="h">0f 84 d2 00 00 00</span>               je .Ltrap
+  <span class="a">4001fc</span>  <span class="h">31 d2</span>                           xor edx, edx
+  <span class="a">4001fe</span>  <span class="h">48 f7 f1</span>                        div rcx
+  <span class="a">400201</span>  <span class="h">48 89 d0</span>                        mov rax, rdx
+  <span class="a">400204</span>  <span class="h">48 89 45 d8</span>                     mov [rbp-40], rax
+<span class="c">  ;; @demo.milestone/@put_u64/^digit/2</span>
+  <span class="a">400208</span>  <span class="h">48 8b 45 d8</span>                     mov rax, [rbp-40]
+  <span class="a">40020c</span>  <span class="h">b9 30 00 00 00</span>                  mov ecx, 48
+  <span class="a">400211</span>  <span class="h">48 01 c8</span>                        add rax, rcx
+  <span class="a">400214</span>  <span class="h">48 89 45 d0</span>                     mov [rbp-48], rax
+<span class="c">  ;; @demo.milestone/@put_u64/^digit/3</span>
+  <span class="a">400218</span>  <span class="h">48 8b 45 d0</span>                     mov rax, [rbp-48]
+  <span class="a">40021c</span>  <span class="h">0f b6 c0</span>                        movzx eax, al
+  <span class="a">40021f</span>  <span class="h">48 89 45 c8</span>                     mov [rbp-56], rax
+<span class="c">  ;; @demo.milestone/@put_u64/^digit/4</span>
+  <span class="a">400223</span>  <span class="h">48 8b 45 f0</span>                     mov rax, [rbp-16]
+  <span class="a">400227</span>  <span class="h">48 c7 c1 ff ff ff ff</span>            mov rcx, -1
+  <span class="a">40022e</span>  <span class="h">48 01 c8</span>                        add rax, rcx
+  <span class="a">400231</span>  <span class="h">48 89 45 c0</span>                     mov [rbp-64], rax
+<span class="c">  ;; @demo.milestone/@put_u64/^digit/5</span>
+  <span class="a">400235</span>  <span class="h">48 8b 4d c0</span>                     mov rcx, [rbp-64]
+  <span class="a">400239</span>  <span class="h">48 8b 45 c8</span>                     mov rax, [rbp-56]
+  <span class="a">40023d</span>  <span class="h">88 01</span>                           mov [rcx], al
+<span class="c">  ;; @demo.milestone/@put_u64/^digit/6</span>
+  <span class="a">40023f</span>  <span class="h">48 8b 45 e0</span>                     mov rax, [rbp-32]
+  <span class="a">400243</span>  <span class="h">b9 00 00 00 00</span>                  mov ecx, 0
+  <span class="a">400248</span>  <span class="h">48 39 c8</span>                        cmp rax, rcx
+  <span class="a">40024b</span>  <span class="h">0f 95 c0</span>                        setne al
+  <span class="a">40024e</span>  <span class="h">0f b6 c0</span>                        movzx eax, al
+  <span class="a">400251</span>  <span class="h">48 89 45 b8</span>                     mov [rbp-72], rax
+<span class="c">  ;; @demo.milestone/@put_u64/^digit/7</span>
+  <span class="a">400255</span>  <span class="h">48 8b 45 b8</span>                     mov rax, [rbp-72]
+  <span class="a">400259</span>  <span class="h">48 85 c0</span>                        test rax, rax
+  <span class="a">40025c</span>  <span class="h">0f 84 15 00 00 00</span>               je .Lelse
+  <span class="a">400262</span>  <span class="h">48 8b 45 e0</span>                     mov rax, [rbp-32]
+  <span class="a">400266</span>  <span class="h">48 89 45 f8</span>                     mov [rbp-8], rax
+  <span class="a">40026a</span>  <span class="h">48 8b 45 c0</span>                     mov rax, [rbp-64]
+  <span class="a">40026e</span>  <span class="h">48 89 45 f0</span>                     mov [rbp-16], rax
+  <span class="a">400272</span>  <span class="h">e9 58 ff ff ff</span>                  jmp .Ldigit
+<span class="l">.Lelse:</span>
+  <span class="a">400277</span>  <span class="h">48 8b 45 c0</span>                     mov rax, [rbp-64]
+  <span class="a">40027b</span>  <span class="h">48 89 45 f8</span>                     mov [rbp-8], rax
+  <span class="a">40027f</span>  <span class="h">48 8b 45 e8</span>                     mov rax, [rbp-24]
+  <span class="a">400283</span>  <span class="h">48 89 45 f0</span>                     mov [rbp-16], rax
+<span class="l">.Lemit:</span>
+<span class="c">  ;; @demo.milestone/@put_u64/^emit/0</span>
+  <span class="a">400287</span>  <span class="h">48 8b 45 f8</span>                     mov rax, [rbp-8]
+  <span class="a">40028b</span>  <span class="h">48 89 45 e8</span>                     mov [rbp-24], rax
+<span class="c">  ;; @demo.milestone/@put_u64/^emit/1</span>
+  <span class="a">40028f</span>  <span class="h">48 8b 45 f0</span>                     mov rax, [rbp-16]
+  <span class="a">400293</span>  <span class="h">48 89 45 e0</span>                     mov [rbp-32], rax
+<span class="c">  ;; @demo.milestone/@put_u64/^emit/2</span>
+  <span class="a">400297</span>  <span class="h">48 8b 45 e0</span>                     mov rax, [rbp-32]
+  <span class="a">40029b</span>  <span class="h">48 8b 4d e8</span>                     mov rcx, [rbp-24]
+  <span class="a">40029f</span>  <span class="h">48 29 c8</span>                        sub rax, rcx
+  <span class="a">4002a2</span>  <span class="h">48 89 45 d8</span>                     mov [rbp-40], rax
+<span class="c">  ;; @demo.milestone/@put_u64/^emit/3</span>
+  <span class="a">4002a6</span>  <span class="h">bf 01 00 00 00</span>                  mov edi, 1
+  <span class="a">4002ab</span>  <span class="h">48 8b 75 f8</span>                     mov rsi, [rbp-8]
+  <span class="a">4002af</span>  <span class="h">48 8b 55 d8</span>                     mov rdx, [rbp-40]
+  <span class="a">4002b3</span>  <span class="h">e8 f7 00 00 00</span>                  call rt.write
+<span class="c">  ;; @demo.milestone/@put_u64/^emit/4</span>
+  <span class="a">4002b8</span>  <span class="h">48 89 ec</span>                        mov rsp, rbp
+  <span class="a">4002bb</span>  <span class="h">5d</span>                              pop rbp
+  <span class="a">4002bc</span>  <span class="h">c3</span>                              ret
+<span class="l">.Ltrap:</span>
+  <span class="a">4002bd</span>  <span class="h">48 8d 35 60 01 00 00</span>            lea rsi, [rip+.trap_line_0]
+  <span class="a">4002c4</span>  <span class="h">ba 43 00 00 00</span>                  mov edx, 67
+  <span class="a">4002c9</span>  <span class="h">e9 3e 01 00 00</span>                  jmp tokencraft_rt_trap
+<span class="l">.Ltrap:</span>
+  <span class="a">4002ce</span>  <span class="h">48 8d 35 92 01 00 00</span>            lea rsi, [rip+.trap_line_1]
+  <span class="a">4002d5</span>  <span class="h">ba 43 00 00 00</span>                  mov edx, 67
+  <span class="a">4002da</span>  <span class="h">e9 2d 01 00 00</span>                  jmp tokencraft_rt_trap
+<span class="l">demo.milestone.main:</span>
+  <span class="a">4002df</span>  <span class="h">55</span>                              push rbp
+  <span class="a">4002e0</span>  <span class="h">48 89 e5</span>                        mov rbp, rsp
+  <span class="a">4002e3</span>  <span class="h">48 83 ec 30</span>                     sub rsp, 48
+<span class="l">.Lentry:</span>
+<span class="c">  ;; @demo.milestone/@main/^entry/0</span>
+  <span class="a">4002e7</span>  <span class="h">48 8d 05 c2 11 00 00</span>            lea rax, [rip+demo.milestone.last]
+  <span class="a">4002ee</span>  <span class="h">48 89 45 f8</span>                     mov [rbp-8], rax
+<span class="c">  ;; @demo.milestone/@main/^entry/1</span>
+  <span class="a">4002f2</span>  <span class="h">48 8b 4d f8</span>                     mov rcx, [rbp-8]
+  <span class="a">4002f6</span>  <span class="h">48 8b 01</span>                        mov rax, [rcx]
+  <span class="a">4002f9</span>  <span class="h">48 89 45 f0</span>                     mov [rbp-16], rax
+<span class="c">  ;; @demo.milestone/@main/^entry/2</span>
+  <span class="a">4002fd</span>  <span class="h">b8 01 00 00 00</span>                  mov eax, 1
+  <span class="a">400302</span>  <span class="h">48 89 45 f8</span>                     mov [rbp-8], rax
+<span class="l">.Lline:</span>
+<span class="c">  ;; @demo.milestone/@main/^line/0</span>
+  <span class="a">400306</span>  <span class="h">48 8b 45 f8</span>                     mov rax, [rbp-8]
+  <span class="a">40030a</span>  <span class="h">48 8b 4d f0</span>                     mov rcx, [rbp-16]
+  <span class="a">40030e</span>  <span class="h">48 39 c8</span>                        cmp rax, rcx
+  <span class="a">400311</span>  <span class="h">0f 97 c0</span>                        seta al
+  <span class="a">400314</span>  <span class="h">0f b6 c0</span>                        movzx eax, al
+  <span class="a">400317</span>  <span class="h">48 89 45 e8</span>                     mov [rbp-24], rax
+<span class="c">  ;; @demo.milestone/@main/^line/1</span>
+  <span class="a">40031b</span>  <span class="h">48 8b 45 e8</span>                     mov rax, [rbp-24]
+  <span class="a">40031f</span>  <span class="h">48 85 c0</span>                        test rax, rax
+  <span class="a">400322</span>  <span class="h">0f 84 05 00 00 00</span>               je .Lelse
+  <span class="a">400328</span>  <span class="h">e9 78 00 00 00</span>                  jmp .Ldone
+<span class="l">.Lelse:</span>
+<span class="l">.Lprint:</span>
+<span class="c">  ;; @demo.milestone/@main/^print/0</span>
+  <span class="a">40032d</span>  <span class="h">48 8b 7d f8</span>                     mov rdi, [rbp-8]
+  <span class="a">400331</span>  <span class="h">e8 d8 fd ff ff</span>                  call demo.milestone.fact
+  <span class="a">400336</span>  <span class="h">48 89 45 e8</span>                     mov [rbp-24], rax
+<span class="c">  ;; @demo.milestone/@main/^print/1</span>
+  <span class="a">40033a</span>  <span class="h">48 8b 7d f8</span>                     mov rdi, [rbp-8]
+  <span class="a">40033e</span>  <span class="h">e8 51 fe ff ff</span>                  call demo.milestone.put_u64
+<span class="c">  ;; @demo.milestone/@main/^print/2</span>
+  <span class="a">400343</span>  <span class="h">48 8d 05 6e 11 00 00</span>            lea rax, [rip+demo.milestone.bang]
+  <span class="a">40034a</span>  <span class="h">48 89 45 e0</span>                     mov [rbp-32], rax
+<span class="c">  ;; @demo.milestone/@main/^print/3</span>
+  <span class="a">40034e</span>  <span class="h">bf 01 00 00 00</span>                  mov edi, 1
+  <span class="a">400353</span>  <span class="h">48 8b 75 e0</span>                     mov rsi, [rbp-32]
+  <span class="a">400357</span>  <span class="h">ba 04 00 00 00</span>                  mov edx, 4
+  <span class="a">40035c</span>  <span class="h">e8 4e 00 00 00</span>                  call rt.write
+<span class="c">  ;; @demo.milestone/@main/^print/4</span>
+  <span class="a">400361</span>  <span class="h">48 8b 7d e8</span>                     mov rdi, [rbp-24]
+  <span class="a">400365</span>  <span class="h">e8 2a fe ff ff</span>                  call demo.milestone.put_u64
+<span class="c">  ;; @demo.milestone/@main/^print/5</span>
+  <span class="a">40036a</span>  <span class="h">48 8d 05 4b 11 00 00</span>            lea rax, [rip+demo.milestone.newline]
+  <span class="a">400371</span>  <span class="h">48 89 45 d8</span>                     mov [rbp-40], rax
+<span class="c">  ;; @demo.milestone/@main/^print/6</span>
+  <span class="a">400375</span>  <span class="h">bf 01 00 00 00</span>                  mov edi, 1
+  <span class="a">40037a</span>  <span class="h">48 8b 75 d8</span>                     mov rsi, [rbp-40]
+  <span class="a">40037e</span>  <span class="h">ba 01 00 00 00</span>                  mov edx, 1
+  <span class="a">400383</span>  <span class="h">e8 27 00 00 00</span>                  call rt.write
+<span class="c">  ;; @demo.milestone/@main/^print/7</span>
+  <span class="a">400388</span>  <span class="h">48 8b 45 f8</span>                     mov rax, [rbp-8]
+  <span class="a">40038c</span>  <span class="h">b9 01 00 00 00</span>                  mov ecx, 1
+  <span class="a">400391</span>  <span class="h">48 01 c8</span>                        add rax, rcx
+  <span class="a">400394</span>  <span class="h">48 89 45 d0</span>                     mov [rbp-48], rax
+<span class="c">  ;; @demo.milestone/@main/^print/8</span>
+  <span class="a">400398</span>  <span class="h">48 8b 45 d0</span>                     mov rax, [rbp-48]
+  <span class="a">40039c</span>  <span class="h">48 89 45 f8</span>                     mov [rbp-8], rax
+  <span class="a">4003a0</span>  <span class="h">e9 61 ff ff ff</span>                  jmp .Lline
+<span class="l">.Ldone:</span>
+<span class="c">  ;; @demo.milestone/@main/^done/0</span>
+  <span class="a">4003a5</span>  <span class="h">b8 00 00 00 00</span>                  mov eax, 0
+  <span class="a">4003aa</span>  <span class="h">48 89 ec</span>                        mov rsp, rbp
+  <span class="a">4003ad</span>  <span class="h">5d</span>                              pop rbp
+  <span class="a">4003ae</span>  <span class="h">c3</span>                              ret
+<span class="l">rt.write:</span>
+<span class="c">  ;; edi = fd, rsi = p, rdx = n; the checks run in order: fd, n &lt; 0, n = 0</span>
+  <span class="a">4003af</span>  <span class="h">83 ff 01</span>                        cmp edi, 1
+  <span class="a">4003b2</span>  <span class="h">0f 84 11 00 00 00</span>               je .Lfd_ok
+  <span class="a">4003b8</span>  <span class="h">83 ff 02</span>                        cmp edi, 2
+  <span class="a">4003bb</span>  <span class="h">0f 84 08 00 00 00</span>               je .Lfd_ok
+  <span class="a">4003c1</span>  <span class="h">48 c7 c0 f7 ff ff ff</span>            mov rax, -9
+  <span class="a">4003c8</span>  <span class="h">c3</span>                              ret
+<span class="l">.Lfd_ok:</span>
+  <span class="a">4003c9</span>  <span class="h">48 85 d2</span>                        test rdx, rdx
+  <span class="a">4003cc</span>  <span class="h">0f 89 08 00 00 00</span>               jns .Lnot_negative
+  <span class="a">4003d2</span>  <span class="h">48 c7 c0 ea ff ff ff</span>            mov rax, -22
+  <span class="a">4003d9</span>  <span class="h">c3</span>                              ret
+<span class="l">.Lnot_negative:</span>
+  <span class="a">4003da</span>  <span class="h">0f 85 03 00 00 00</span>               jne .Lgo
+  <span class="a">4003e0</span>  <span class="h">31 c0</span>                           xor eax, eax
+  <span class="a">4003e2</span>  <span class="h">c3</span>                              ret
+<span class="l">.Lgo:</span>
+  <span class="a">4003e3</span>  <span class="h">49 89 d0</span>                        mov r8, rdx
+  <span class="a">4003e6</span>  <span class="h">49 89 d1</span>                        mov r9, rdx
+<span class="l">.Lagain:</span>
+<span class="c">  ;; write(fd, p, rest) until every byte is out</span>
+  <span class="a">4003e9</span>  <span class="h">b8 01 00 00 00</span>                  mov eax, 1
+  <span class="a">4003ee</span>  <span class="h">4c 89 ca</span>                        mov rdx, r9
+  <span class="a">4003f1</span>  <span class="h">0f 05</span>                           syscall
+  <span class="a">4003f3</span>  <span class="h">48 85 c0</span>                        test rax, rax
+  <span class="a">4003f6</span>  <span class="h">0f 8e 0f 00 00 00</span>               jle .Ldone
+  <span class="a">4003fc</span>  <span class="h">48 01 c6</span>                        add rsi, rax
+  <span class="a">4003ff</span>  <span class="h">49 29 c1</span>                        sub r9, rax
+  <span class="a">400402</span>  <span class="h">0f 85 e1 ff ff ff</span>               jne .Lagain
+  <span class="a">400408</span>  <span class="h">4c 89 c0</span>                        mov rax, r8
+<span class="l">.Ldone:</span>
+  <span class="a">40040b</span>  <span class="h">c3</span>                              ret
+<span class="l">tokencraft_rt_trap:</span>
+<span class="c">  ;; rsi = the trap line, rdx = its length: write it to standard error, exit with status 70</span>
+  <span class="a">40040c</span>  <span class="h">bf 02 00 00 00</span>                  mov edi, 2
+  <span class="a">400411</span>  <span class="h">b8 01 00 00 00</span>                  mov eax, 1
+  <span class="a">400416</span>  <span class="h">0f 05</span>                           syscall
+  <span class="a">400418</span>  <span class="h">bf 46 00 00 00</span>                  mov edi, 70
+  <span class="a">40041d</span>  <span class="h">b8 e7 00 00 00</span>                  mov eax, 231
+  <span class="a">400422</span>  <span class="h">0f 05</span>                           syscall
+<span class="l">.trap_line_0:</span>
+  400424  (bytes &quot;(trap 1 \&quot;division by zero\&quot; (at @demo.milestone/@put_u64/^digit/0))\n&quot;)
+<span class="l">.trap_line_1:</span>
+  400467  (bytes &quot;(trap 1 \&quot;division by zero\&quot; (at @demo.milestone/@put_u64/^digit/1))\n&quot;)
+<span class="l">demo.milestone.last:</span>
+  4014b0  (bytes &quot;\x14\x00\x00\x00\x00\x00\x00\x00&quot;)
+<span class="l">demo.milestone.bang:</span>
+  4014b8  (bytes &quot;! = &quot;)
+<span class="l">demo.milestone.newline:</span>
+  4014bc  (bytes &quot;\n&quot;)</pre></div>
+    <div class="pane"><h3>arm64 <span>286 lines &middot; <a href="milestone-arm64.s">milestone-arm64.s</a></span></h3><pre class="tall"><span class="c">;; tokencraft build (target arm64) (module @demo.milestone)</span>
+<span class="l">_start:</span>
+<span class="c">  ;; the process starts here: call @main, then exit with its result</span>
+  <span class="a">400100</span>  <span class="h">79 00 00 94</span>                     bl demo.milestone.main
+  <span class="a">400104</span>  <span class="h">c8 0b 80 d2</span>                     movz x8, #0x5e
+  <span class="a">400108</span>  <span class="h">01 00 00 d4</span>                     svc #0
+<span class="l">demo.milestone.fact:</span>
+  <span class="a">40010c</span>  <span class="h">fd 7b bf a9</span>                     stp x29, x30, [sp, #-16]!
+  <span class="a">400110</span>  <span class="h">fd 03 00 91</span>                     mov x29, sp
+  <span class="a">400114</span>  <span class="h">ff c3 00 d1</span>                     sub sp, sp, #48
+  <span class="a">400118</span>  <span class="h">e9 03 00 aa</span>                     mov x9, x0
+  <span class="a">40011c</span>  <span class="h">a9 83 1f f8</span>                     stur x9, [x29, #-8]
+<span class="l">.Lentry:</span>
+<span class="c">  ;; @demo.milestone/@fact/^entry/0</span>
+  <span class="a">400120</span>  <span class="h">29 00 80 d2</span>                     movz x9, #0x1
+  <span class="a">400124</span>  <span class="h">a9 03 1f f8</span>                     stur x9, [x29, #-16]
+<span class="l">.Lloop:</span>
+<span class="c">  ;; @demo.milestone/@fact/^loop/0</span>
+  <span class="a">400128</span>  <span class="h">a9 83 5f f8</span>                     ldur x9, [x29, #-8]
+  <span class="a">40012c</span>  <span class="h">2a 00 80 d2</span>                     movz x10, #0x1
+  <span class="a">400130</span>  <span class="h">3f 01 0a eb</span>                     cmp x9, x10
+  <span class="a">400134</span>  <span class="h">e9 87 9f 9a</span>                     cset x9, ls
+  <span class="a">400138</span>  <span class="h">a9 83 1e f8</span>                     stur x9, [x29, #-24]
+<span class="c">  ;; @demo.milestone/@fact/^loop/1</span>
+  <span class="a">40013c</span>  <span class="h">a9 83 5e f8</span>                     ldur x9, [x29, #-24]
+  <span class="a">400140</span>  <span class="h">89 00 00 b4</span>                     cbz x9, .Lelse
+  <span class="a">400144</span>  <span class="h">a9 03 5f f8</span>                     ldur x9, [x29, #-16]
+  <span class="a">400148</span>  <span class="h">a9 83 1f f8</span>                     stur x9, [x29, #-8]
+  <span class="a">40014c</span>  <span class="h">0e 00 00 14</span>                     b .Lexit
+<span class="l">.Lelse:</span>
+<span class="l">.Lstep:</span>
+<span class="c">  ;; @demo.milestone/@fact/^step/0</span>
+  <span class="a">400150</span>  <span class="h">a9 03 5f f8</span>                     ldur x9, [x29, #-16]
+  <span class="a">400154</span>  <span class="h">aa 83 5f f8</span>                     ldur x10, [x29, #-8]
+  <span class="a">400158</span>  <span class="h">29 7d 0a 9b</span>                     mul x9, x9, x10
+  <span class="a">40015c</span>  <span class="h">a9 83 1e f8</span>                     stur x9, [x29, #-24]
+<span class="c">  ;; @demo.milestone/@fact/^step/1</span>
+  <span class="a">400160</span>  <span class="h">a9 83 5f f8</span>                     ldur x9, [x29, #-8]
+  <span class="a">400164</span>  <span class="h">2a 00 80 d2</span>                     movz x10, #0x1
+  <span class="a">400168</span>  <span class="h">29 01 0a cb</span>                     sub x9, x9, x10
+  <span class="a">40016c</span>  <span class="h">a9 03 1e f8</span>                     stur x9, [x29, #-32]
+<span class="c">  ;; @demo.milestone/@fact/^step/2</span>
+  <span class="a">400170</span>  <span class="h">a9 03 5e f8</span>                     ldur x9, [x29, #-32]
+  <span class="a">400174</span>  <span class="h">a9 83 1f f8</span>                     stur x9, [x29, #-8]
+  <span class="a">400178</span>  <span class="h">a9 83 5e f8</span>                     ldur x9, [x29, #-24]
+  <span class="a">40017c</span>  <span class="h">a9 03 1f f8</span>                     stur x9, [x29, #-16]
+  <span class="a">400180</span>  <span class="h">ea ff ff 17</span>                     b .Lloop
+<span class="l">.Lexit:</span>
+<span class="c">  ;; @demo.milestone/@fact/^exit/0</span>
+  <span class="a">400184</span>  <span class="h">a0 83 5f f8</span>                     ldur x0, [x29, #-8]
+  <span class="a">400188</span>  <span class="h">bf 03 00 91</span>                     mov sp, x29
+  <span class="a">40018c</span>  <span class="h">fd 7b c1 a8</span>                     ldp x29, x30, [sp], #16
+  <span class="a">400190</span>  <span class="h">c0 03 5f d6</span>                     ret
+<span class="l">demo.milestone.put_u64:</span>
+  <span class="a">400194</span>  <span class="h">fd 7b bf a9</span>                     stp x29, x30, [sp, #-16]!
+  <span class="a">400198</span>  <span class="h">fd 03 00 91</span>                     mov x29, sp
+  <span class="a">40019c</span>  <span class="h">ff 83 01 d1</span>                     sub sp, sp, #96
+  <span class="a">4001a0</span>  <span class="h">e9 03 00 aa</span>                     mov x9, x0
+  <span class="a">4001a4</span>  <span class="h">a9 83 1f f8</span>                     stur x9, [x29, #-8]
+<span class="l">.Lentry:</span>
+<span class="c">  ;; @demo.milestone/@put_u64/^entry/0</span>
+  <span class="a">4001a8</span>  <span class="h">09 04 80 d2</span>                     movz x9, #0x20
+  <span class="a">4001ac</span>  <span class="h">ff 63 29 cb</span>                     sub sp, sp, x9
+  <span class="a">4001b0</span>  <span class="h">ea 03 00 91</span>                     mov x10, sp
+  <span class="a">4001b4</span>  <span class="h">4b 00 80 d2</span>                     movz x11, #0x2
+<span class="l">.Lzero:</span>
+  <span class="a">4001b8</span>  <span class="h">5f 7d 81 a8</span>                     stp xzr, xzr, [x10], #16
+  <span class="a">4001bc</span>  <span class="h">6b 05 00 d1</span>                     sub x11, x11, #1
+  <span class="a">4001c0</span>  <span class="h">cb ff ff b5</span>                     cbnz x11, .Lzero
+  <span class="a">4001c4</span>  <span class="h">e9 03 00 91</span>                     mov x9, sp
+  <span class="a">4001c8</span>  <span class="h">a9 03 1f f8</span>                     stur x9, [x29, #-16]
+<span class="c">  ;; @demo.milestone/@put_u64/^entry/1</span>
+  <span class="a">4001cc</span>  <span class="h">a9 03 5f f8</span>                     ldur x9, [x29, #-16]
+  <span class="a">4001d0</span>  <span class="h">0a 03 80 d2</span>                     movz x10, #0x18
+  <span class="a">4001d4</span>  <span class="h">29 01 0a 8b</span>                     add x9, x9, x10
+  <span class="a">4001d8</span>  <span class="h">a9 83 1e f8</span>                     stur x9, [x29, #-24]
+<span class="c">  ;; @demo.milestone/@put_u64/^entry/2</span>
+  <span class="a">4001dc</span>  <span class="h">a9 83 5e f8</span>                     ldur x9, [x29, #-24]
+  <span class="a">4001e0</span>  <span class="h">a9 03 1f f8</span>                     stur x9, [x29, #-16]
+<span class="l">.Ldigit:</span>
+<span class="c">  ;; @demo.milestone/@put_u64/^digit/0</span>
+  <span class="a">4001e4</span>  <span class="h">a9 83 5f f8</span>                     ldur x9, [x29, #-8]
+  <span class="a">4001e8</span>  <span class="h">4a 01 80 d2</span>                     movz x10, #0xa
+  <span class="a">4001ec</span>  <span class="h">ca 06 00 b4</span>                     cbz x10, .Ltrap
+  <span class="a">4001f0</span>  <span class="h">29 09 ca 9a</span>                     udiv x9, x9, x10
+  <span class="a">4001f4</span>  <span class="h">a9 03 1e f8</span>                     stur x9, [x29, #-32]
+<span class="c">  ;; @demo.milestone/@put_u64/^digit/1</span>
+  <span class="a">4001f8</span>  <span class="h">a9 83 5f f8</span>                     ldur x9, [x29, #-8]
+  <span class="a">4001fc</span>  <span class="h">4a 01 80 d2</span>                     movz x10, #0xa
+  <span class="a">400200</span>  <span class="h">aa 06 00 b4</span>                     cbz x10, .Ltrap
+  <span class="a">400204</span>  <span class="h">2b 09 ca 9a</span>                     udiv x11, x9, x10
+  <span class="a">400208</span>  <span class="h">69 a5 0a 9b</span>                     msub x9, x11, x10, x9
+  <span class="a">40020c</span>  <span class="h">a9 83 1d f8</span>                     stur x9, [x29, #-40]
+<span class="c">  ;; @demo.milestone/@put_u64/^digit/2</span>
+  <span class="a">400210</span>  <span class="h">a9 83 5d f8</span>                     ldur x9, [x29, #-40]
+  <span class="a">400214</span>  <span class="h">0a 06 80 d2</span>                     movz x10, #0x30
+  <span class="a">400218</span>  <span class="h">29 01 0a 8b</span>                     add x9, x9, x10
+  <span class="a">40021c</span>  <span class="h">a9 03 1d f8</span>                     stur x9, [x29, #-48]
+<span class="c">  ;; @demo.milestone/@put_u64/^digit/3</span>
+  <span class="a">400220</span>  <span class="h">a9 03 5d f8</span>                     ldur x9, [x29, #-48]
+  <span class="a">400224</span>  <span class="h">29 1d 40 92</span>                     and x9, x9, #0xff
+  <span class="a">400228</span>  <span class="h">a9 83 1c f8</span>                     stur x9, [x29, #-56]
+<span class="c">  ;; @demo.milestone/@put_u64/^digit/4</span>
+  <span class="a">40022c</span>  <span class="h">a9 03 5f f8</span>                     ldur x9, [x29, #-16]
+  <span class="a">400230</span>  <span class="h">0a 00 80 92</span>                     movn x10, #0x0
+  <span class="a">400234</span>  <span class="h">29 01 0a 8b</span>                     add x9, x9, x10
+  <span class="a">400238</span>  <span class="h">a9 03 1c f8</span>                     stur x9, [x29, #-64]
+<span class="c">  ;; @demo.milestone/@put_u64/^digit/5</span>
+  <span class="a">40023c</span>  <span class="h">aa 03 5c f8</span>                     ldur x10, [x29, #-64]
+  <span class="a">400240</span>  <span class="h">a9 83 5c f8</span>                     ldur x9, [x29, #-56]
+  <span class="a">400244</span>  <span class="h">49 01 00 39</span>                     strb w9, [x10]
+<span class="c">  ;; @demo.milestone/@put_u64/^digit/6</span>
+  <span class="a">400248</span>  <span class="h">a9 03 5e f8</span>                     ldur x9, [x29, #-32]
+  <span class="a">40024c</span>  <span class="h">0a 00 80 d2</span>                     movz x10, #0x0
+  <span class="a">400250</span>  <span class="h">3f 01 0a eb</span>                     cmp x9, x10
+  <span class="a">400254</span>  <span class="h">e9 07 9f 9a</span>                     cset x9, ne
+  <span class="a">400258</span>  <span class="h">a9 83 1b f8</span>                     stur x9, [x29, #-72]
+<span class="c">  ;; @demo.milestone/@put_u64/^digit/7</span>
+  <span class="a">40025c</span>  <span class="h">a9 83 5b f8</span>                     ldur x9, [x29, #-72]
+  <span class="a">400260</span>  <span class="h">c9 00 00 b4</span>                     cbz x9, .Lelse
+  <span class="a">400264</span>  <span class="h">a9 03 5e f8</span>                     ldur x9, [x29, #-32]
+  <span class="a">400268</span>  <span class="h">a9 83 1f f8</span>                     stur x9, [x29, #-8]
+  <span class="a">40026c</span>  <span class="h">a9 03 5c f8</span>                     ldur x9, [x29, #-64]
+  <span class="a">400270</span>  <span class="h">a9 03 1f f8</span>                     stur x9, [x29, #-16]
+  <span class="a">400274</span>  <span class="h">dc ff ff 17</span>                     b .Ldigit
+<span class="l">.Lelse:</span>
+  <span class="a">400278</span>  <span class="h">a9 03 5c f8</span>                     ldur x9, [x29, #-64]
+  <span class="a">40027c</span>  <span class="h">a9 83 1f f8</span>                     stur x9, [x29, #-8]
+  <span class="a">400280</span>  <span class="h">a9 83 5e f8</span>                     ldur x9, [x29, #-24]
+  <span class="a">400284</span>  <span class="h">a9 03 1f f8</span>                     stur x9, [x29, #-16]
+<span class="l">.Lemit:</span>
+<span class="c">  ;; @demo.milestone/@put_u64/^emit/0</span>
+  <span class="a">400288</span>  <span class="h">a9 83 5f f8</span>                     ldur x9, [x29, #-8]
+  <span class="a">40028c</span>  <span class="h">a9 83 1e f8</span>                     stur x9, [x29, #-24]
+<span class="c">  ;; @demo.milestone/@put_u64/^emit/1</span>
+  <span class="a">400290</span>  <span class="h">a9 03 5f f8</span>                     ldur x9, [x29, #-16]
+  <span class="a">400294</span>  <span class="h">a9 03 1e f8</span>                     stur x9, [x29, #-32]
+<span class="c">  ;; @demo.milestone/@put_u64/^emit/2</span>
+  <span class="a">400298</span>  <span class="h">a9 03 5e f8</span>                     ldur x9, [x29, #-32]
+  <span class="a">40029c</span>  <span class="h">aa 83 5e f8</span>                     ldur x10, [x29, #-24]
+  <span class="a">4002a0</span>  <span class="h">29 01 0a cb</span>                     sub x9, x9, x10
+  <span class="a">4002a4</span>  <span class="h">a9 83 1d f8</span>                     stur x9, [x29, #-40]
+<span class="c">  ;; @demo.milestone/@put_u64/^emit/3</span>
+  <span class="a">4002a8</span>  <span class="h">20 00 80 d2</span>                     movz x0, #0x1
+  <span class="a">4002ac</span>  <span class="h">a1 83 5f f8</span>                     ldur x1, [x29, #-8]
+  <span class="a">4002b0</span>  <span class="h">a2 83 5d f8</span>                     ldur x2, [x29, #-40]
+  <span class="a">4002b4</span>  <span class="h">3f 00 00 94</span>                     bl rt.write
+<span class="c">  ;; @demo.milestone/@put_u64/^emit/4</span>
+  <span class="a">4002b8</span>  <span class="h">bf 03 00 91</span>                     mov sp, x29
+  <span class="a">4002bc</span>  <span class="h">fd 7b c1 a8</span>                     ldp x29, x30, [sp], #16
+  <span class="a">4002c0</span>  <span class="h">c0 03 5f d6</span>                     ret
+<span class="l">.Ltrap:</span>
+  <span class="a">4002c4</span>  <span class="h">01 00 00 90</span>                     adrp x1, .trap_line_0
+  <span class="a">4002c8</span>  <span class="h">21 d0 10 91</span>                     add x1, x1, :lo12:.trap_line_0
+  <span class="a">4002cc</span>  <span class="h">62 08 80 d2</span>                     movz x2, #0x43
+  <span class="a">4002d0</span>  <span class="h">53 00 00 14</span>                     b tokencraft_rt_trap
+<span class="l">.Ltrap:</span>
+  <span class="a">4002d4</span>  <span class="h">01 00 00 90</span>                     adrp x1, .trap_line_1
+  <span class="a">4002d8</span>  <span class="h">21 dc 11 91</span>                     add x1, x1, :lo12:.trap_line_1
+  <span class="a">4002dc</span>  <span class="h">62 08 80 d2</span>                     movz x2, #0x43
+  <span class="a">4002e0</span>  <span class="h">4f 00 00 14</span>                     b tokencraft_rt_trap
+<span class="l">demo.milestone.main:</span>
+  <span class="a">4002e4</span>  <span class="h">fd 7b bf a9</span>                     stp x29, x30, [sp, #-16]!
+  <span class="a">4002e8</span>  <span class="h">fd 03 00 91</span>                     mov x29, sp
+  <span class="a">4002ec</span>  <span class="h">ff 03 01 d1</span>                     sub sp, sp, #64
+<span class="l">.Lentry:</span>
+<span class="c">  ;; @demo.milestone/@main/^entry/0</span>
+  <span class="a">4002f0</span>  <span class="h">89 00 00 90</span>                     adrp x9, demo.milestone.last
+  <span class="a">4002f4</span>  <span class="h">29 01 13 91</span>                     add x9, x9, :lo12:demo.milestone.last
+  <span class="a">4002f8</span>  <span class="h">a9 83 1f f8</span>                     stur x9, [x29, #-8]
+<span class="c">  ;; @demo.milestone/@main/^entry/1</span>
+  <span class="a">4002fc</span>  <span class="h">aa 83 5f f8</span>                     ldur x10, [x29, #-8]
+  <span class="a">400300</span>  <span class="h">49 01 40 f9</span>                     ldr x9, [x10]
+  <span class="a">400304</span>  <span class="h">a9 03 1f f8</span>                     stur x9, [x29, #-16]
+<span class="c">  ;; @demo.milestone/@main/^entry/2</span>
+  <span class="a">400308</span>  <span class="h">29 00 80 d2</span>                     movz x9, #0x1
+  <span class="a">40030c</span>  <span class="h">a9 83 1f f8</span>                     stur x9, [x29, #-8]
+<span class="l">.Lline:</span>
+<span class="c">  ;; @demo.milestone/@main/^line/0</span>
+  <span class="a">400310</span>  <span class="h">a9 83 5f f8</span>                     ldur x9, [x29, #-8]
+  <span class="a">400314</span>  <span class="h">aa 03 5f f8</span>                     ldur x10, [x29, #-16]
+  <span class="a">400318</span>  <span class="h">3f 01 0a eb</span>                     cmp x9, x10
+  <span class="a">40031c</span>  <span class="h">e9 97 9f 9a</span>                     cset x9, hi
+  <span class="a">400320</span>  <span class="h">a9 83 1e f8</span>                     stur x9, [x29, #-24]
+<span class="c">  ;; @demo.milestone/@main/^line/1</span>
+  <span class="a">400324</span>  <span class="h">a9 83 5e f8</span>                     ldur x9, [x29, #-24]
+  <span class="a">400328</span>  <span class="h">49 00 00 b4</span>                     cbz x9, .Lelse
+  <span class="a">40032c</span>  <span class="h">1d 00 00 14</span>                     b .Ldone
+<span class="l">.Lelse:</span>
+<span class="l">.Lprint:</span>
+<span class="c">  ;; @demo.milestone/@main/^print/0</span>
+  <span class="a">400330</span>  <span class="h">a0 83 5f f8</span>                     ldur x0, [x29, #-8]
+  <span class="a">400334</span>  <span class="h">76 ff ff 97</span>                     bl demo.milestone.fact
+  <span class="a">400338</span>  <span class="h">a0 83 1e f8</span>                     stur x0, [x29, #-24]
+<span class="c">  ;; @demo.milestone/@main/^print/1</span>
+  <span class="a">40033c</span>  <span class="h">a0 83 5f f8</span>                     ldur x0, [x29, #-8]
+  <span class="a">400340</span>  <span class="h">95 ff ff 97</span>                     bl demo.milestone.put_u64
+<span class="c">  ;; @demo.milestone/@main/^print/2</span>
+  <span class="a">400344</span>  <span class="h">89 00 00 90</span>                     adrp x9, demo.milestone.bang
+  <span class="a">400348</span>  <span class="h">29 21 13 91</span>                     add x9, x9, :lo12:demo.milestone.bang
+  <span class="a">40034c</span>  <span class="h">a9 03 1e f8</span>                     stur x9, [x29, #-32]
+<span class="c">  ;; @demo.milestone/@main/^print/3</span>
+  <span class="a">400350</span>  <span class="h">20 00 80 d2</span>                     movz x0, #0x1
+  <span class="a">400354</span>  <span class="h">a1 03 5e f8</span>                     ldur x1, [x29, #-32]
+  <span class="a">400358</span>  <span class="h">82 00 80 d2</span>                     movz x2, #0x4
+  <span class="a">40035c</span>  <span class="h">15 00 00 94</span>                     bl rt.write
+<span class="c">  ;; @demo.milestone/@main/^print/4</span>
+  <span class="a">400360</span>  <span class="h">a0 83 5e f8</span>                     ldur x0, [x29, #-24]
+  <span class="a">400364</span>  <span class="h">8c ff ff 97</span>                     bl demo.milestone.put_u64
+<span class="c">  ;; @demo.milestone/@main/^print/5</span>
+  <span class="a">400368</span>  <span class="h">89 00 00 90</span>                     adrp x9, demo.milestone.newline
+  <span class="a">40036c</span>  <span class="h">29 31 13 91</span>                     add x9, x9, :lo12:demo.milestone.newline
+  <span class="a">400370</span>  <span class="h">a9 83 1d f8</span>                     stur x9, [x29, #-40]
+<span class="c">  ;; @demo.milestone/@main/^print/6</span>
+  <span class="a">400374</span>  <span class="h">20 00 80 d2</span>                     movz x0, #0x1
+  <span class="a">400378</span>  <span class="h">a1 83 5d f8</span>                     ldur x1, [x29, #-40]
+  <span class="a">40037c</span>  <span class="h">22 00 80 d2</span>                     movz x2, #0x1
+  <span class="a">400380</span>  <span class="h">0c 00 00 94</span>                     bl rt.write
+<span class="c">  ;; @demo.milestone/@main/^print/7</span>
+  <span class="a">400384</span>  <span class="h">a9 83 5f f8</span>                     ldur x9, [x29, #-8]
+  <span class="a">400388</span>  <span class="h">2a 00 80 d2</span>                     movz x10, #0x1
+  <span class="a">40038c</span>  <span class="h">29 01 0a 8b</span>                     add x9, x9, x10
+  <span class="a">400390</span>  <span class="h">a9 03 1d f8</span>                     stur x9, [x29, #-48]
+<span class="c">  ;; @demo.milestone/@main/^print/8</span>
+  <span class="a">400394</span>  <span class="h">a9 03 5d f8</span>                     ldur x9, [x29, #-48]
+  <span class="a">400398</span>  <span class="h">a9 83 1f f8</span>                     stur x9, [x29, #-8]
+  <span class="a">40039c</span>  <span class="h">dd ff ff 17</span>                     b .Lline
+<span class="l">.Ldone:</span>
+<span class="c">  ;; @demo.milestone/@main/^done/0</span>
+  <span class="a">4003a0</span>  <span class="h">00 00 80 d2</span>                     movz x0, #0x0
+  <span class="a">4003a4</span>  <span class="h">bf 03 00 91</span>                     mov sp, x29
+  <span class="a">4003a8</span>  <span class="h">fd 7b c1 a8</span>                     ldp x29, x30, [sp], #16
+  <span class="a">4003ac</span>  <span class="h">c0 03 5f d6</span>                     ret
+<span class="l">rt.write:</span>
+<span class="c">  ;; w0 = fd, x1 = p, x2 = n; the checks run in order: fd, n &lt; 0, n = 0</span>
+  <span class="a">4003b0</span>  <span class="h">1f 04 00 71</span>                     cmp w0, #1
+  <span class="a">4003b4</span>  <span class="h">a0 00 00 54</span>                     b.eq .Lfd_ok
+  <span class="a">4003b8</span>  <span class="h">1f 08 00 71</span>                     cmp w0, #2
+  <span class="a">4003bc</span>  <span class="h">60 00 00 54</span>                     b.eq .Lfd_ok
+  <span class="a">4003c0</span>  <span class="h">00 01 80 92</span>                     movn x0, #0x8
+  <span class="a">4003c4</span>  <span class="h">c0 03 5f d6</span>                     ret
+<span class="l">.Lfd_ok:</span>
+  <span class="a">4003c8</span>  <span class="h">5f 00 00 f1</span>                     cmp x2, #0
+  <span class="a">4003cc</span>  <span class="h">6a 00 00 54</span>                     b.ge .Lnot_negative
+  <span class="a">4003d0</span>  <span class="h">a0 02 80 92</span>                     movn x0, #0x15
+  <span class="a">4003d4</span>  <span class="h">c0 03 5f d6</span>                     ret
+<span class="l">.Lnot_negative:</span>
+  <span class="a">4003d8</span>  <span class="h">61 00 00 54</span>                     b.ne .Lgo
+  <span class="a">4003dc</span>  <span class="h">00 00 80 d2</span>                     movz x0, #0x0
+  <span class="a">4003e0</span>  <span class="h">c0 03 5f d6</span>                     ret
+<span class="l">.Lgo:</span>
+  <span class="a">4003e4</span>  <span class="h">e9 03 00 aa</span>                     mov x9, x0
+  <span class="a">4003e8</span>  <span class="h">ea 03 02 aa</span>                     mov x10, x2
+  <span class="a">4003ec</span>  <span class="h">eb 03 02 aa</span>                     mov x11, x2
+<span class="l">.Lagain:</span>
+<span class="c">  ;; write(fd, p, rest) until every byte is out</span>
+  <span class="a">4003f0</span>  <span class="h">e0 03 09 aa</span>                     mov x0, x9
+  <span class="a">4003f4</span>  <span class="h">e2 03 0b aa</span>                     mov x2, x11
+  <span class="a">4003f8</span>  <span class="h">08 08 80 d2</span>                     movz x8, #0x40
+  <span class="a">4003fc</span>  <span class="h">01 00 00 d4</span>                     svc #0
+  <span class="a">400400</span>  <span class="h">1f 00 00 f1</span>                     cmp x0, #0
+  <span class="a">400404</span>  <span class="h">ad 00 00 54</span>                     b.le .Ldone
+  <span class="a">400408</span>  <span class="h">21 00 00 8b</span>                     add x1, x1, x0
+  <span class="a">40040c</span>  <span class="h">6b 01 00 eb</span>                     subs x11, x11, x0
+  <span class="a">400410</span>  <span class="h">01 ff ff 54</span>                     b.ne .Lagain
+  <span class="a">400414</span>  <span class="h">e0 03 0a aa</span>                     mov x0, x10
+<span class="l">.Ldone:</span>
+  <span class="a">400418</span>  <span class="h">c0 03 5f d6</span>                     ret
+<span class="l">tokencraft_rt_trap:</span>
+<span class="c">  ;; x1 = the trap line, x2 = its length: write it to standard error, exit with status 70</span>
+  <span class="a">40041c</span>  <span class="h">40 00 80 d2</span>                     movz x0, #0x2
+  <span class="a">400420</span>  <span class="h">08 08 80 d2</span>                     movz x8, #0x40
+  <span class="a">400424</span>  <span class="h">01 00 00 d4</span>                     svc #0
+  <span class="a">400428</span>  <span class="h">c0 08 80 d2</span>                     movz x0, #0x46
+  <span class="a">40042c</span>  <span class="h">c8 0b 80 d2</span>                     movz x8, #0x5e
+  <span class="a">400430</span>  <span class="h">01 00 00 d4</span>                     svc #0
+<span class="l">.trap_line_0:</span>
+  400434  (bytes &quot;(trap 1 \&quot;division by zero\&quot; (at @demo.milestone/@put_u64/^digit/0))\n&quot;)
+<span class="l">.trap_line_1:</span>
+  400477  (bytes &quot;(trap 1 \&quot;division by zero\&quot; (at @demo.milestone/@put_u64/^digit/1))\n&quot;)
+<span class="l">demo.milestone.last:</span>
+  4104c0  (bytes &quot;\x14\x00\x00\x00\x00\x00\x00\x00&quot;)
+<span class="l">demo.milestone.bang:</span>
+  4104c8  (bytes &quot;! = &quot;)
+<span class="l">demo.milestone.newline:</span>
+  4104cc  (bytes &quot;\n&quot;)</pre></div>
+  </div>
+
+  <h2>What they printed</h2>
+  <p class="note">Standard output of each binary on its own machine.</p>
+  <div class="two">
+    <div class="pane"><h3>amd64 <span>on ubuntu-24.04</span></h3><pre>1! = 1
+2! = 2
+3! = 6
+4! = 24
+5! = 120
+6! = 720
+7! = 5040
+8! = 40320
+9! = 362880
+10! = 3628800
+11! = 39916800
+12! = 479001600
+13! = 6227020800
+14! = 87178291200
+15! = 1307674368000
+16! = 20922789888000
+17! = 355687428096000
+18! = 6402373705728000
+19! = 121645100408832000
+20! = 2432902008176640000</pre></div>
+    <div class="pane"><h3>arm64 <span>on ubuntu-24.04-arm</span></h3><pre>1! = 1
+2! = 2
+3! = 6
+4! = 24
+5! = 120
+6! = 720
+7! = 5040
+8! = 40320
+9! = 362880
+10! = 3628800
+11! = 39916800
+12! = 479001600
+13! = 6227020800
+14! = 87178291200
+15! = 1307674368000
+16! = 20922789888000
+17! = 355687428096000
+18! = 6402373705728000
+19! = 121645100408832000
+20! = 2432902008176640000</pre></div>
+  </div>
+</main>
+<footer>
+  tokencraft is open source under the <a href="https://github.com/team-mirae/tokencraft/blob/main/LICENSE">MIT License</a>. &copy; 2026 Mirae Research (미래 리서치).
+</footer>
+</body>
+</html>
